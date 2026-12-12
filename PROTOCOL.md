@@ -60,6 +60,12 @@ for another, because purpose, stream id, nonce and time are signed.
 | runner → server | `stream-closed` | `stream_id` |
 | server → runner | `close` | `stream_id` |
 | server → runner | `revoke` | – |
+| server → runner | `run-checks` | `request_id`, `alias`, `bundle` (base64 of the exact signed bytes, ≤ 32 KiB), `signature` (base64 Ed25519) |
+| runner → server | `checks-result` | `request_id`, `results`: `[{id, ok, exit}]` – exit codes only, never output |
+| runner → server | `checks-error` | `request_id`, `reason`: `not-enabled`, `bad-signature`, `unknown-alias`, `busy`, `ssh-failed` |
+
+`hello` lists the capability `check` and `check_aliases` only if the runner has at least one trusted ITDrills key
+compiled in and at least one host with `checks: true`.
 
 Unknown message types are ignored; a different major version (`v`) closes the connection with a clear message.
 
@@ -75,8 +81,19 @@ After authentication:
 
 Only **interactive PTYs on hosts from its local configuration** (`alias → address, port, user, identity_file,
 host_key`). The server only knows aliases. Host keys are pinned in the configuration – never trust on first use.
-Login as `root` is refused. There is no remote command execution in protocol v1; check commands will be a separate,
-opt-in capability that is off by default.
+Login as `root` is refused. There is no free remote command execution.
+
+**Check bundles** (capability `check`, off by default) are the only exception:
+
+- Format: JSON `{"format":"itdrills-checks/v1","course","chapter","manifest_version","probes":[{"id","role","cmd"}]}`,
+  at most 20 probes, unknown fields rejected.
+- The runner verifies the Ed25519 signature over the exact bundle bytes against the ITDrills keys compiled into the
+  runner (`internal/checks/keys.go`). The private keys are kept offline by the ITDrills maintainer and never reach the
+  ITDrills server, so the server can forward signed bundles but cannot create new ones.
+- Only probes whose `role` equals the requested alias run, and only on hosts with `checks: true`.
+- Each probe runs over SSH **without a PTY** and without stdin, one after another, limited to 15 s (exit code 124 on
+  timeout). Output is discarded; the runner logs course, chapter, probe id and exit code locally.
+- Maintainers sign with `itdrills-runner keygen-checks -out FILE` (once) and `itdrills-runner sign-checks -key FILE BUNDLE`.
 
 ## Data handling
 

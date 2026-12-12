@@ -38,6 +38,15 @@ const (
 	TypeExit        = "exit"          // runner → server on a stream connection
 	TypeRotate      = "rotate"        // runner → server, new public key signed with the old one
 	TypeRotated     = "rotated"       // server → runner
+	TypeRunChecks   = "run-checks"    // server → runner, signed check bundle for one alias
+	TypeChecksDone  = "checks-result" // runner → server, exit codes only
+	TypeChecksError = "checks-error"  // runner → server
+)
+
+// Limits for check runs (ADR 0010).
+const (
+	CheckTimeoutSeconds = 15
+	MaxCheckBundleBytes = 32 << 10
 )
 
 // Purposes bound into the signed challenge, so a signature for one connection cannot be
@@ -84,6 +93,39 @@ type Hello struct {
 	RunnerVersion string   `json:"runner_version"`
 	Capabilities  []string `json:"capabilities"`
 	Aliases       []string `json:"aliases"` // only aliases, never addresses or users
+	// CheckAliases lists the aliases with `checks: true` (only with capability "check").
+	CheckAliases []string `json:"check_aliases,omitempty"`
+}
+
+// RunChecks asks the runner to run the probes of a signed bundle on one alias.
+type RunChecks struct {
+	Envelope
+	RequestID string `json:"request_id"`
+	Alias     string `json:"alias"`
+	Bundle    string `json:"bundle"`    // base64 of the exact signed bytes
+	Signature string `json:"signature"` // base64 Ed25519 signature over those bytes
+}
+
+// CheckResult is the outcome of one probe: only the exit code, never output.
+type CheckResult struct {
+	ID   string `json:"id"`
+	OK   bool   `json:"ok"`
+	Exit int    `json:"exit"`
+}
+
+// ChecksDone answers RunChecks.
+type ChecksDone struct {
+	Envelope
+	RequestID string        `json:"request_id"`
+	Results   []CheckResult `json:"results"`
+}
+
+// ChecksError refuses or aborts a RunChecks request.
+// Reasons: not-enabled, bad-signature, unknown-alias, busy, ssh-failed.
+type ChecksError struct {
+	Envelope
+	RequestID string `json:"request_id"`
+	Reason    string `json:"reason"`
 }
 
 // OpenPTY asks the runner to open a terminal on a mapped host.

@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/itdrills/itdrills-runner/internal/checks"
 	"github.com/itdrills/itdrills-runner/internal/config"
 	"github.com/itdrills/itdrills-runner/internal/identity"
 	"github.com/itdrills/itdrills-runner/internal/runner"
@@ -28,6 +29,10 @@ Usage:
   itdrills-runner stop     -config config.yaml                    emergency stop: close all terminals
   itdrills-runner start    -config config.yaml                    clear the emergency stop
   itdrills-runner version
+
+Maintainers of ITDrills only (offline machine, never on the server):
+  itdrills-runner keygen-checks -out FILE          create a check-signing key, print the public key
+  itdrills-runner sign-checks   -key FILE BUNDLE  write BUNDLE.sig for a check bundle
 `
 
 func main() {
@@ -38,6 +43,13 @@ func main() {
 	cmd, args := os.Args[1], os.Args[2:]
 	if cmd == "version" {
 		fmt.Println(version)
+		return
+	}
+	if cmd == "keygen-checks" || cmd == "sign-checks" {
+		if err := maintainer(cmd, args); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 		return
 	}
 	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
@@ -107,5 +119,47 @@ func dispatch(cmd, cfgPath, name string, rest []string, log *slog.Logger) error 
 		return r.Run(ctx)
 	default:
 		return fmt.Errorf("unknown command %q\n\n%s", cmd, usage)
+	}
+}
+
+// maintainer runs the offline commands for check-signing keys (ADR 0010). They need no
+// configuration and never contact a server.
+func maintainer(cmd string, args []string) error {
+	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
+	out := fs.String("out", "", "file for the new private key (keygen-checks)")
+	keyPath := fs.String("key", "", "private key file (sign-checks)")
+	_ = fs.Parse(args)
+	switch cmd {
+	case "keygen-checks":
+		if *out == "" {
+			return errors.New("keygen-checks needs -out FILE")
+		}
+		pub, err := checks.GenerateKey(*out)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("private key written to %s (keep it offline)\npublic key: %s\n", *out, pub)
+		return nil
+	default:
+		if *keyPath == "" || fs.NArg() != 1 {
+			return errors.New("sign-checks needs -key FILE and one BUNDLE argument")
+		}
+		key, err := checks.LoadKey(*keyPath)
+		if err != nil {
+			return err
+		}
+		bundle, err := os.ReadFile(fs.Arg(0))
+		if err != nil {
+			return err
+		}
+		sig, err := checks.Sign(key, bundle)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(fs.Arg(0)+".sig", []byte(sig+"\n"), 0o644); err != nil {
+			return err
+		}
+		fmt.Printf("signed %s → %s.sig\n", fs.Arg(0), fs.Arg(0))
+		return nil
 	}
 }

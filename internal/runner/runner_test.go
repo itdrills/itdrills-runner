@@ -169,6 +169,8 @@ type sshServer struct {
 	pty     [2]uint32 // rows, cols from pty-req
 	resized [2]uint32
 	user    string
+	execs   []string // commands received via "exec"
+	ptyReqs int
 }
 
 func newSSHServer(t *testing.T, clientKey ssh.PublicKey) *sshServer {
@@ -218,7 +220,30 @@ func (s *sshServer) serve(nc net.Conn, cfg *ssh.ServerConfig) {
 		go func() {
 			for req := range in {
 				switch req.Type {
+				case "exec":
+					n := binary.BigEndian.Uint32(req.Payload)
+					cmd := string(req.Payload[4 : 4+n])
+					s.mu.Lock()
+					s.execs = append(s.execs, cmd)
+					s.mu.Unlock()
+					_ = req.Reply(true, nil)
+					go func() {
+						if cmd == "hang" {
+							return // never answers: the runner's time limit must end it
+						}
+						code := uint32(0)
+						if strings.HasPrefix(cmd, "exit ") {
+							c, _ := strconv.Atoi(strings.TrimPrefix(cmd, "exit "))
+							code = uint32(c)
+						}
+						_, _ = ch.Write([]byte("secret output that must never leave the runner"))
+						_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(struct{ C uint32 }{code}))
+						ch.Close()
+					}()
 				case "pty-req":
+					s.mu.Lock()
+					s.ptyReqs++
+					s.mu.Unlock()
 					// string term, uint32 cols, uint32 rows, …
 					n := binary.BigEndian.Uint32(req.Payload)
 					p := req.Payload[4+n:]

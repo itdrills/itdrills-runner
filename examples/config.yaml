@@ -10,3 +10,7 @@ hosts:
     identity_file: /etc/itdrills-runner/id_ed25519
     # pin the host key: on the host run `cat /etc/ssh/ssh_host_ed25519_key.pub`
     host_key: "ssh-ed25519 AAAA… root@netz"
+    # optional: let ITDrills check the chapter's starting state on this host (default false).
+    # The runner then runs only read-only check commands signed offline by ITDrills,
+    # without a terminal, 15 s each, and reports exit codes only – never output.
+    checks: false
