@@ -24,6 +24,10 @@ so you can work through a course chapter on machines you already run.
   ITDrills only checks whether the expected starting state is there and tells you what is missing.
 - **Least privilege.** The runner only provides terminal sessions on the machines you mapped,
   for the duration of a session, and can be revoked at any time.
+- **Checks only if you allow them, and only signed ones.** With `checks: true` on a host, the
+  runner may run the chapter's read-only check commands there – but only commands from a bundle
+  signed offline by ITDrills (the keys are compiled into the runner). A compromised ITDrills
+  server cannot make your runner run its own commands. Only exit codes are reported.
 - **Results are practice, not proof.** Checks on your own infrastructure count as exercise only.
 
 ## Try it (once the server side is live)
@@ -53,7 +57,8 @@ stored or logged – neither by ITDrills nor by the runner.
 - [ ] Server side in ITDrills: registration page, runner status, provider `runner`
 - [ ] Signed releases (goreleaser, cosign, SBOM)
 - [ ] Key rotation command, ssh-agent support
-- [ ] Opt-in check commands (readiness, chapter checklist)
+- [x] Opt-in check commands (readiness): signed bundles, per-host opt-in, exit codes only
+      (active once the first ITDrills key is compiled in)
 - [ ] Proxmox executor (isolated pool, templates, clones)
 
 ## License

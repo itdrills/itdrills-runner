@@ -1,13 +1,15 @@
 // Package runner connects to ITDrills and serves terminal streams on locally mapped hosts.
 //
 // Everything is outbound: one control WebSocket plus one WebSocket per terminal. The runner
-// only opens interactive PTYs on hosts listed in the local configuration. It never runs
-// commands on its own, never accepts host addresses from the server and never logs terminal
-// content.
+// only opens interactive PTYs on hosts listed in the local configuration. It never accepts
+// host addresses from the server and never logs terminal content. The only commands it runs
+// on its own are check probes from bundles signed by ITDrills, on hosts with `checks: true`
+// (ADR 0010).
 package runner
 
 import (
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,7 +33,8 @@ var ErrRevoked = errors.New("runner identity revoked by the server – register 
 // ErrStopped means the local emergency stop is set.
 var ErrStopped = errors.New("local emergency stop is set (itdrills-runner stop) – run `itdrills-runner start` to resume")
 
-// Capabilities announced in hello. "exec" and "proxmox" come later and stay off by default.
+// Capabilities announced in hello. "check" is added only with a trusted key and at least one
+// host with `checks: true`; "proxmox" comes later and stays off by default.
 var Capabilities = []string{"pty"}
 
 // Runner holds everything needed to serve one registered runner.
@@ -47,8 +50,13 @@ type Runner struct {
 	PollStop  time.Duration
 	Dialer    func(ctx context.Context, u string) (*websocket.Conn, error)
 
-	mu      sync.Mutex
-	streams map[string]context.CancelFunc
+	// TrustedKeys verify check bundles; nil means the keys compiled into the runner.
+	TrustedKeys  []ed25519.PublicKey
+	CheckTimeout time.Duration
+
+	checkBusy sync.Mutex // one check run at a time
+	mu        sync.Mutex
+	streams   map[string]context.CancelFunc
 }
 
 func (r *Runner) defaults() {
@@ -70,6 +78,7 @@ func (r *Runner) defaults() {
 	if r.streams == nil {
 		r.streams = map[string]context.CancelFunc{}
 	}
+	r.TrustedKeys = keysOrDefault(r.TrustedKeys)
 }
 
 // Run keeps the control connection up until ctx ends, the runner is revoked or stopped.
@@ -117,8 +126,11 @@ func (r *Runner) session(parent context.Context) error {
 	hello := protocol.Hello{
 		Envelope:      protocol.New(protocol.TypeHello),
 		RunnerVersion: r.Version,
-		Capabilities:  Capabilities,
+		Capabilities:  r.capabilities(),
 		Aliases:       r.Config.Aliases(),
+	}
+	if r.checksEnabled() {
+		hello.CheckAliases = r.Config.CheckAliases()
 	}
 	if err := writeJSON(ctx, c, hello); err != nil {
 		return err
@@ -149,6 +161,11 @@ func (r *Runner) session(parent context.Context) error {
 				continue
 			}
 			r.startStream(ctx, c, msg)
+		case protocol.TypeRunChecks:
+			var msg protocol.RunChecks
+			if json.Unmarshal(raw, &msg) == nil {
+				r.runChecks(ctx, c, msg)
+			}
 		case protocol.TypeClose:
 			var msg protocol.StreamEvent
 			if json.Unmarshal(raw, &msg) == nil {

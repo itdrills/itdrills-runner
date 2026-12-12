@@ -28,6 +28,8 @@ type Host struct {
 	User         string `yaml:"user"`          // unprivileged login user
 	IdentityFile string `yaml:"identity_file"` // private key for this host (unencrypted in the MVP)
 	HostKey      string `yaml:"host_key"`      // pinned, e.g. "ssh-ed25519 AAAA…" from /etc/ssh/ssh_host_ed25519_key.pub
+	// Checks allows ITDrills-signed, read-only check commands on this host (default off).
+	Checks bool `yaml:"checks"`
 }
 
 // Config is the content of config.yaml.
@@ -125,6 +127,17 @@ func (c *Config) Aliases() []string {
 	out := make([]string, 0, len(c.Hosts))
 	for _, h := range c.Hosts {
 		out = append(out, h.Alias)
+	}
+	return out
+}
+
+// CheckAliases returns the aliases with `checks: true`.
+func (c *Config) CheckAliases() []string {
+	var out []string
+	for _, h := range c.Hosts {
+		if h.Checks {
+			out = append(out, h.Alias)
+		}
 	}
 	return out
 }

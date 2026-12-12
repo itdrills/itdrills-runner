@@ -59,6 +59,17 @@ func TestInvalidConfigs(t *testing.T) {
 	}
 }
 
+func TestChecksAreOptIn(t *testing.T) {
+	c, err := Load(write(t, valid))
+	if err != nil || len(c.CheckAliases()) != 0 {
+		t.Fatalf("checks must default to off: %v %v", c.CheckAliases(), err)
+	}
+	c, err = Load(write(t, valid+"    checks: true\n"))
+	if err != nil || len(c.CheckAliases()) != 1 || c.CheckAliases()[0] != "cp1" {
+		t.Fatalf("check aliases %v %v", c, err)
+	}
+}
+
 func TestHTTPOnlyForLocalhost(t *testing.T) {
 	body := strings.Replace(valid, "https://itdrills.com", "http://127.0.0.1:8000", 1)
 	if _, err := Load(write(t, body)); err != nil {
