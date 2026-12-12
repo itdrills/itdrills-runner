@@ -1,0 +1,84 @@
+# ITDrills Runner Protocol – version 1
+
+Status: draft, implemented by this repository (MVP). The server side is being built in ITDrills.
+
+## Transport
+
+- The runner only makes **outbound** connections over HTTPS/WSS (port 443).
+- `POST /runner/v1/register` – one-time registration (JSON over HTTPS).
+- `GET /runner/v1/control` – one long-lived **control** WebSocket.
+- `GET /runner/v1/stream/<stream_id>` – one WebSocket **per terminal**, opened by the runner when the server asks.
+- Heartbeat: WebSocket ping every 30 s; a runner without an answer for 90 s is offline. Reconnects use exponential
+  backoff (1 s … 5 min) with jitter.
+- Limits: messages and data frames ≤ 64 KiB, at most 8 concurrent streams per runner.
+
+## Identity
+
+The runner creates an **Ed25519** key pair on first use (`runner.key`, mode 0600). The private key never leaves the
+machine. There is no shared secret and no client certificate.
+
+### Registration
+
+The user creates a single-use token in ITDrills (valid for 10 minutes, stored only as a hash):
+
+```http
+POST /runner/v1/register
+{"token": "…", "public_key": "<base64 raw ed25519>", "name": "homelab", "version": "0.1.0"}
+
+200 {"runner_id": "r_…"}
+4xx {"error": "token unknown or expired"}
+```
+
+### Authentication of every WebSocket
+
+1. Server → runner: `{"v":1,"type":"challenge","nonce":"<base64 32 bytes>","time":<unix seconds>}`
+2. Runner → server: `{"v":1,"type":"auth","runner_id":"…","signature":"<base64>"}` where the signature covers the
+   exact bytes
+   - control: `itdrills-runner/v1|control|<nonce>|<time>`
+   - stream: `itdrills-runner/v1|stream:<stream_id>|<nonce>|<time>`
+3. Server → runner: `{"v":1,"type":"welcome"}` – or closes with code **4403** (unknown, revoked or bad signature).
+
+The server must reject reused nonces and challenges older than 60 s. A signature for one connection cannot be replayed
+for another, because purpose, stream id, nonce and time are signed.
+
+### Rotation and revocation
+
+- Rotation: `{"v":1,"type":"rotate","public_key":"<new>","signature":"<old key over itdrills-runner/v1|rotate|<new>>"}`,
+  answered by `rotated`. (Server support follows.)
+- Revocation: the server sends `{"v":1,"type":"revoke"}` and closes all connections; afterwards every authentication
+  ends with 4403. The runner then exits and does not reconnect.
+- Local emergency stop: `itdrills-runner stop` creates a stop file; the runner closes all terminals and exits.
+
+## Control messages (JSON, field `v` = 1)
+
+| Direction | Type | Fields |
+|---|---|---|
+| runner → server | `hello` | `runner_version`, `capabilities` (`["pty"]`), `aliases` (names only – never addresses, users or keys) |
+| server → runner | `open-pty` | `stream_id`, `alias`, `term`, `rows`, `cols` |
+| runner → server | `stream-ready` | `stream_id` |
+| runner → server | `stream-error` | `stream_id`, `reason`: `unknown-alias`, `limit`, `ssh-failed`, `stream-failed` |
+| runner → server | `stream-closed` | `stream_id` |
+| server → runner | `close` | `stream_id` |
+| server → runner | `revoke` | – |
+
+Unknown message types are ignored; a different major version (`v`) closes the connection with a clear message.
+
+## Stream connections
+
+After authentication:
+
+- **binary** frames, both directions: raw terminal bytes.
+- **text** frames, server → runner: `{"v":1,"type":"resize","rows":40,"cols":120}`.
+- **text** frame, runner → server, once: `{"v":1,"type":"exit","code":0}` when the remote shell ends.
+
+## What the runner executes
+
+Only **interactive PTYs on hosts from its local configuration** (`alias → address, port, user, identity_file,
+host_key`). The server only knows aliases. Host keys are pinned in the configuration – never trust on first use.
+Login as `root` is refused. There is no remote command execution in protocol v1; check commands will be a separate,
+opt-in capability that is off by default.
+
+## Data handling
+
+Terminal bytes pass through the ITDrills gateway (TLS to the edge). They are **not end-to-end encrypted**, and they
+are not stored or logged by ITDrills or by the runner.

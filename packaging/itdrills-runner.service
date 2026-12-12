@@ -1,0 +1,34 @@
+[Unit]
+Description=ITDrills Runner (outbound terminal bridge to your lab machines)
+Documentation=https://github.com/itdrills/itdrills-runner
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=itdrills-runner
+Group=itdrills-runner
+ExecStart=/usr/local/bin/itdrills-runner run -config /etc/itdrills-runner/config.yaml
+Restart=on-failure
+RestartSec=10
+# exit code after revoke or emergency stop: do not restart in a loop
+RestartPreventExitStatus=1
+StateDirectory=itdrills-runner
+StateDirectoryMode=0700
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+ReadOnlyPaths=/etc/itdrills-runner
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,12 @@
+# /etc/itdrills-runner/config.yaml – keep this file readable only by the runner user (chmod 600).
+server: https://itdrills.com
+state_dir: /var/lib/itdrills-runner
+hosts:
+  # alias = the machine name used in the course chapter (for example netz, cp1, worker1)
+  - alias: netz
+    address: 192.168.10.20          # stays local, never sent to ITDrills
+    port: 22
+    user: learner                   # unprivileged user; root is refused
+    identity_file: /etc/itdrills-runner/id_ed25519
+    # pin the host key: on the host run `cat /etc/ssh/ssh_host_ed25519_key.pub`
+    host_key: "ssh-ed25519 AAAA… root@netz"
