@@ -1,6 +1,7 @@
 # ITDrills Runner
 
-> **Status: early development – not usable yet.** The protocol is being designed (see below).
+> **Status: early development – not usable yet.** The runner side of protocol v1 is implemented
+> ([PROTOCOL.md](PROTOCOL.md)); the ITDrills server side is being built.
 
 The ITDrills Runner connects **your own lab infrastructure** – a homelab Kubernetes cluster, an
 OpenBao instance, Proxmox VMs – to the browser terminal on [itdrills.com](https://itdrills.com),
@@ -25,12 +26,35 @@ so you can work through a course chapter on machines you already run.
   for the duration of a session, and can be revoked at any time.
 - **Results are practice, not proof.** Checks on your own infrastructure count as exercise only.
 
+## Try it (once the server side is live)
+
+```bash
+go build -o itdrills-runner ./cmd/itdrills-runner
+sudo install -m 755 itdrills-runner /usr/local/bin/
+sudo useradd --system --home /var/lib/itdrills-runner itdrills-runner
+sudo install -d -m 700 -o itdrills-runner /etc/itdrills-runner
+sudo cp examples/config.yaml /etc/itdrills-runner/config.yaml      # then edit it
+itdrills-runner check -config /etc/itdrills-runner/config.yaml
+sudo -u itdrills-runner itdrills-runner register -config /etc/itdrills-runner/config.yaml -name homelab <TOKEN>
+sudo cp packaging/itdrills-runner.service /etc/systemd/system/ && sudo systemctl enable --now itdrills-runner
+```
+
+Emergency stop: `itdrills-runner stop -config …` closes every terminal at once; `start` allows new ones again.
+
+## Data handling
+
+Terminal bytes travel through the ITDrills gateway over TLS. They are not end-to-end encrypted, and they are not
+stored or logged – neither by ITDrills nor by the runner.
+
 ## Roadmap
 
-- Protocol design (tunnel, mutual TLS, token rotation, revocation, heartbeat)
-- MVP: SSH executor for mapped hosts
-- Registration and status in the ITDrills web app
-- Proxmox executor (isolated pool, templates, clones)
+- [x] Protocol v1 design and runner MVP: registration, signed authentication, PTY over SSH for mapped hosts,
+      heartbeat, revocation, local emergency stop
+- [ ] Server side in ITDrills: registration page, runner status, provider `runner`
+- [ ] Signed releases (goreleaser, cosign, SBOM)
+- [ ] Key rotation command, ssh-agent support
+- [ ] Opt-in check commands (readiness, chapter checklist)
+- [ ] Proxmox executor (isolated pool, templates, clones)
 
 ## License
 
