@@ -14,3 +14,13 @@ hosts:
     # The runner then runs only read-only check commands signed offline by ITDrills,
     # without a terminal, 15 s each, and reports exit codes only – never output.
     checks: false
+
+# Throw-away environments (optional, off by default): the runner may create new machines for a
+# chapter with Multipass, run the chapter's ITDrills-signed setup inside them and delete them
+# again. It never touches machines it did not create. Every environment must fit these limits.
+# environments:
+#   multipass:
+#     enabled: true
+#     max_cpus: 4
+#     max_memory_gb: 8
+#     max_disk_gb: 60

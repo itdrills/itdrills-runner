@@ -6,3 +6,11 @@ package checks
 // ITDrills server, in a repository or in CI. Several keys may be listed to allow a rotation.
 // While this list is empty the runner does not offer the "check" capability at all.
 var trustedKeys = []string{}
+
+// devKey is empty in every release. Local development builds may set a throw-away test key with
+// -ldflags "-X github.com/itdrills/itdrills-runner/internal/checks.devKey=<base64>" to try signed
+// bundles end to end; `itdrills-runner version` then says so.
+var devKey string
+
+// DevKeySet reports whether this build trusts a development key.
+func DevKeySet() bool { return devKey != "" }

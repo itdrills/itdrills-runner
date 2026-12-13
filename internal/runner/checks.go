@@ -45,7 +45,7 @@ func (r *Runner) runChecks(ctx context.Context, ctrl *websocket.Conn, msg protoc
 	if !protocol.ValidStreamID(msg.RequestID) {
 		return
 	}
-	host, ok := r.Config.Find(msg.Alias)
+	host, ok := r.find(msg.Alias)
 	if !protocol.ValidAlias(msg.Alias) || !ok {
 		fail("unknown-alias")
 		return

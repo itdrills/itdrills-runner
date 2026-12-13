@@ -10,10 +10,12 @@ import (
 	"os"
 	"os/signal"
 	"runtime/debug"
+	"strings"
 	"syscall"
 
 	"github.com/itdrills/itdrills-runner/internal/checks"
 	"github.com/itdrills/itdrills-runner/internal/config"
+	"github.com/itdrills/itdrills-runner/internal/envs"
 	"github.com/itdrills/itdrills-runner/internal/identity"
 	"github.com/itdrills/itdrills-runner/internal/runner"
 )
@@ -55,9 +57,14 @@ Usage:
   itdrills-runner start    -config config.yaml                    clear the emergency stop, reconnect
   itdrills-runner version
 
+Throw-away environments (environments: in config.yaml, ADR 0011):
+  itdrills-runner env up     -config config.yaml -bundle CHAPTER.env.json   create machines for a chapter
+  itdrills-runner env list   -config config.yaml                            show environments
+  itdrills-runner env delete -config config.yaml ID                         delete an environment
+
 Maintainers of ITDrills only (offline machine, never on the server):
   itdrills-runner keygen-checks -out FILE          create a check-signing key, print the public key
-  itdrills-runner sign-checks   -key FILE BUNDLE  write BUNDLE.sig for a check bundle
+  itdrills-runner sign-checks   -key FILE BUNDLE  write BUNDLE.sig for a check or environment bundle
 `
 
 func main() {
@@ -68,7 +75,17 @@ func main() {
 	cmd, args := os.Args[1], os.Args[2:]
 	if cmd == "version" {
 		fmt.Println(version)
+		if checks.DevKeySet() {
+			fmt.Println("development build: trusts a test signing key – never use it with itdrills.com")
+		}
 		return
+	}
+	if cmd == "env" {
+		if len(args) == 0 {
+			fmt.Fprint(os.Stderr, usage)
+			os.Exit(2)
+		}
+		cmd, args = "env-"+args[0], args[1:]
 	}
 	if cmd == "keygen-checks" || cmd == "sign-checks" {
 		if err := maintainer(cmd, args); err != nil {
@@ -80,6 +97,7 @@ func main() {
 	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
 	cfgPath := fs.String("config", "/etc/itdrills-runner/config.yaml", "configuration file")
 	name := fs.String("name", "", "display name of this runner (register)")
+	bundlePath := fs.String("bundle", "", "environment bundle, signature next to it as .sig (env up)")
 	verbose := fs.Bool("v", false, "debug logging")
 	_ = fs.Parse(args)
 
@@ -89,6 +107,13 @@ func main() {
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
 
+	if strings.HasPrefix(cmd, "env-") {
+		if err := envCommand(cmd, *cfgPath, *bundlePath, fs.Args()); err != nil {
+			log.Error(err.Error())
+			os.Exit(1)
+		}
+		return
+	}
 	if err := dispatch(cmd, *cfgPath, *name, fs.Args(), log); err != nil {
 		log.Error(err.Error())
 		os.Exit(1)
@@ -181,7 +206,11 @@ func maintainer(cmd string, args []string) error {
 		if err != nil {
 			return err
 		}
-		sig, err := checks.Sign(key, bundle)
+		sign := checks.Sign
+		if envs.IsEnvBundle(bundle) {
+			sign = envs.Sign // environment bundle (ADR 0011): same key, own format and validation
+		}
+		sig, err := sign(key, bundle)
 		if err != nil {
 			return err
 		}
@@ -191,4 +220,78 @@ func maintainer(cmd string, args []string) error {
 		fmt.Printf("signed %s → %s.sig\n", fs.Arg(0), fs.Arg(0))
 		return nil
 	}
+}
+
+// envCommand handles `itdrills-runner env up|list|delete` (ADR 0011).
+func envCommand(cmd, cfgPath, bundlePath string, rest []string) error {
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	m := &envs.Manager{
+		StateDir:   cfg.StateDir,
+		Exec:       envs.SSHExecutor{},
+		FreeMemory: envs.FreeMemoryGB,
+		TakenAlias: func(a string) bool { _, ok := cfg.Find(a); return ok },
+		Progress:   func(step string) { fmt.Println("·", step) },
+	}
+	if mp := cfg.Environments.Multipass; mp.Enabled {
+		m.Backend = &envs.Multipass{Binary: mp.Binary}
+		m.Limits = envs.Limits{MaxCPUs: mp.MaxCPUs, MaxMemoryGB: mp.MaxMemoryGB, MaxDiskGB: mp.MaxDiskGB}
+	}
+	switch cmd {
+	case "env-up":
+		if bundlePath == "" {
+			return errors.New("env up needs -bundle CHAPTER.env.json (signature in CHAPTER.env.json.sig)")
+		}
+		data, err := os.ReadFile(bundlePath)
+		if err != nil {
+			return err
+		}
+		sig, err := os.ReadFile(bundlePath + ".sig")
+		if err != nil {
+			return fmt.Errorf("signature: %w", err)
+		}
+		b, err := envs.Verify(data, strings.TrimSpace(string(sig)), checks.Trusted())
+		if err != nil {
+			return err
+		}
+		e, err := m.Up(ctx, b)
+		if err != nil {
+			if e != nil {
+				return fmt.Errorf("%w\nthe machines stay for inspection; delete them with: itdrills-runner env delete %s", err, e.ID)
+			}
+			return err
+		}
+		roles := make([]string, 0, len(e.Machines))
+		for _, mc := range e.Machines {
+			roles = append(roles, mc.Role)
+		}
+		fmt.Printf("environment %s ready for %s/%s – aliases: %s\n", e.ID, e.Course, e.Chapter, strings.Join(roles, ", "))
+		return nil
+	case "env-list":
+		all, err := envs.All(cfg.StateDir)
+		if err != nil {
+			return err
+		}
+		if len(all) == 0 {
+			fmt.Println("no environments")
+		}
+		for _, e := range all {
+			fmt.Printf("%s  %-9s %s/%s  %s  %s\n", e.ID, e.Status, e.Course, e.Chapter, e.Backend, e.CreatedAt.Local().Format("2006-01-02 15:04"))
+		}
+		return nil
+	case "env-delete":
+		if len(rest) != 1 {
+			return errors.New("env delete needs exactly one environment ID (see env list)")
+		}
+		if err := m.Delete(ctx, rest[0]); err != nil {
+			return err
+		}
+		fmt.Printf("environment %s deleted\n", rest[0])
+		return nil
+	}
+	return fmt.Errorf("unknown command %q\n\n%s", strings.Replace(cmd, "-", " ", 1), usage)
 }

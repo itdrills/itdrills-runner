@@ -52,7 +52,29 @@ Registering again (for example after you revoked the runner in ITDrills) needs o
 `register` always creates a fresh key, and keeps the old one if the new registration fails.
 Then restart the service: `sudo systemctl restart itdrills-runner`.
 
-## Data handling
+## Throw-away environments (Multipass)
+
+Instead of mapping machines you already have, the runner can create fresh ones for a chapter with
+[Multipass](https://canonical.com/multipass) on your laptop and delete them afterwards:
+
+```bash
+itdrills-runner env up     -config config.yaml -bundle tag01.env.json   # create, set up, check
+itdrills-runner env list   -config config.yaml
+itdrills-runner env delete -config config.yaml <ID>
+```
+
+- Off until you add `environments.multipass` with limits to `config.yaml` (see `examples/config.yaml`).
+- What is created comes from an **environment bundle signed offline by ITDrills**: machine sizes,
+  Ubuntu image and the chapter's setup scripts (shown in plain text in the bundle). The setup runs
+  as root **only inside the new machines**; the runner checks the chapter's readiness afterwards.
+- Free memory is checked locally; ITDrills only ever learns "fits" or a reason, never numbers.
+- The runner deletes only machines it created (local record **and** the name prefix `itd-<id>-`).
+- Setup output stays on your machine (`<state_dir>/envs/<id>/logs/`).
+- The roles of a ready environment (for example `netz`) become terminal aliases automatically.
+
+In the ITDrills chapter you will start this with a button (coming next); the command line works today.
+
+
 
 Terminal bytes travel through the ITDrills gateway over TLS. They are not end-to-end encrypted, and they are not
 stored or logged – neither by ITDrills nor by the runner.
@@ -66,7 +88,9 @@ stored or logged – neither by ITDrills nor by the runner.
 - [ ] Key rotation command, ssh-agent support
 - [x] Opt-in check commands (readiness): signed bundles, per-host opt-in, exit codes only
       (active once the first ITDrills key is compiled in)
-- [ ] Proxmox executor (isolated pool, templates, clones)
+- [x] Throw-away environments with Multipass: signed bundles, local limits, own machines only
+- [ ] Start environments from the chapter in ITDrills (button)
+- [ ] Proxmox backend (isolated pool, templates, clones)
 
 ## License
 
