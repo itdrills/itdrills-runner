@@ -64,6 +64,9 @@ itdrills-runner env delete -config config.yaml <ID>
 ```
 
 - Off until you add `environments.multipass` with limits to `config.yaml` (see `examples/config.yaml`).
+- Run the runner as **your own user** (Multipass only accepts users in the group owning its socket),
+  for example with `state_dir: ~/.local/state/itdrills-runner` – a leading `~/` is expanded.
+- With a runner connected, the ITDrills chapter offers **New environment** and shows each step.
 - What is created comes from an **environment bundle signed offline by ITDrills**: machine sizes,
   Ubuntu image and the chapter's setup scripts (shown in plain text in the bundle). The setup runs
   as root **only inside the new machines**; the runner checks the chapter's readiness afterwards.
@@ -71,8 +74,6 @@ itdrills-runner env delete -config config.yaml <ID>
 - The runner deletes only machines it created (local record **and** the name prefix `itd-<id>-`).
 - Setup output stays on your machine (`<state_dir>/envs/<id>/logs/`).
 - The roles of a ready environment (for example `netz`) become terminal aliases automatically.
-
-In the ITDrills chapter you will start this with a button (coming next); the command line works today.
 
 
 
@@ -89,7 +90,7 @@ stored or logged – neither by ITDrills nor by the runner.
 - [x] Opt-in check commands (readiness): signed bundles, per-host opt-in, exit codes only
       (active once the first ITDrills key is compiled in)
 - [x] Throw-away environments with Multipass: signed bundles, local limits, own machines only
-- [ ] Start environments from the chapter in ITDrills (button)
+- [x] Start environments from the chapter in ITDrills (button)
 - [ ] Proxmox backend (isolated pool, templates, clones)
 
 ## License

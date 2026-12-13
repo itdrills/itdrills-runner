@@ -296,6 +296,12 @@ type env struct {
 
 func setup(t *testing.T, mutate func(*config.Host)) *env {
 	t.Helper()
+	return setupWith(t, mutate, nil)
+}
+
+// setupWith also lets a test change the config and the runner before it starts.
+func setupWith(t *testing.T, mutate func(*config.Host), prepare func(*config.Config, *Runner)) *env {
+	t.Helper()
 	dir := t.TempDir()
 	_, clientPriv, _ := ed25519.GenerateKey(rand.Reader)
 	block, _ := ssh.MarshalPrivateKey(clientPriv, "")
@@ -324,6 +330,9 @@ func setup(t *testing.T, mutate func(*config.Host)) *env {
 	r := &Runner{
 		Config: cfg, Identity: id, State: identity.State{RunnerID: runnerID, Server: f.srv.URL}, Version: "test",
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Heartbeat: 200 * time.Millisecond, PollStop: 50 * time.Millisecond,
+	}
+	if prepare != nil {
+		prepare(cfg, r)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	e := &env{f: f, ssh: s, runner: r, dir: dir, cancel: cancel, done: make(chan error, 1)}

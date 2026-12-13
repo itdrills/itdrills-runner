@@ -95,3 +95,13 @@ func TestEnvironmentsNeedLimitsAndMakeHostsOptional(t *testing.T) {
 		t.Fatalf("%+v %v", c, err)
 	}
 }
+
+func TestHomeIsExpanded(t *testing.T) {
+	home, _ := os.UserHomeDir()
+	p := filepath.Join(t.TempDir(), "c.yaml")
+	_ = os.WriteFile(p, []byte("state_dir: ~/.local/state/itdrills-runner\nenvironments:\n  multipass:\n    enabled: true\n    max_cpus: 2\n    max_memory_gb: 4\n    max_disk_gb: 20\n"), 0o600)
+	c, err := Load(p)
+	if err != nil || c.StateDir != filepath.Join(home, ".local/state/itdrills-runner") {
+		t.Fatalf("%v %q", err, c.StateDir)
+	}
+}

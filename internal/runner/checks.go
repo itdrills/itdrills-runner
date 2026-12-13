@@ -31,6 +31,9 @@ func (r *Runner) capabilities() []string {
 	if r.checksEnabled() {
 		caps = append(caps, "check")
 	}
+	if r.envEnabled() {
+		caps = append(caps, "env")
+	}
 	return caps
 }
 

@@ -41,6 +41,19 @@ const (
 	TypeRunChecks   = "run-checks"    // server → runner, signed check bundle for one alias
 	TypeChecksDone  = "checks-result" // runner → server, exit codes only
 	TypeChecksError = "checks-error"  // runner → server
+	TypeCreateEnv   = "create-env"    // server → runner, signed environment bundle (ADR 0011)
+	TypeDeleteEnv   = "delete-env"    // server → runner
+	TypeEnvProgress = "env-progress"  // runner → server
+	TypeEnvReady    = "env-ready"     // runner → server
+	TypeEnvChecked  = "env-checked"   // runner → server, answer to a dry run: it would fit
+	TypeEnvDeleted  = "env-deleted"   // runner → server
+	TypeEnvError    = "env-error"     // runner → server, reason word only
+)
+
+// Limits for environments (ADR 0011). Control messages from the server may carry a bundle.
+const (
+	MaxEnvBundleBytes = 256 << 10
+	MaxControlBytes   = MaxEnvBundleBytes/3*4 + MaxMessageBytes
 )
 
 // Limits for check runs (ADR 0010).
@@ -95,6 +108,50 @@ type Hello struct {
 	Aliases       []string `json:"aliases"` // only aliases, never addresses or users
 	// CheckAliases lists the aliases with `checks: true` (only with capability "check").
 	CheckAliases []string `json:"check_aliases,omitempty"`
+	// EnvBackends lists the backends that may create environments (only with capability "env").
+	EnvBackends []string `json:"env_backends,omitempty"`
+	// Environments are the runner's own throw-away environments: ids and names, no addresses.
+	Environments []EnvSummary `json:"environments,omitempty"`
+}
+
+// EnvSummary describes one environment in hello.
+type EnvSummary struct {
+	ID      string   `json:"id"`
+	Course  string   `json:"course"`
+	Chapter string   `json:"chapter"`
+	Backend string   `json:"backend"`
+	Status  string   `json:"status"` // creating, ready, failed
+	Roles   []string `json:"roles"`
+}
+
+// CreateEnv asks the runner to create (or, with DryRun, only check) an environment.
+type CreateEnv struct {
+	Envelope
+	RequestID string `json:"request_id"`
+	Bundle    string `json:"bundle"`    // base64 of the exact signed bytes
+	Signature string `json:"signature"` // base64 Ed25519 signature over those bytes
+	DryRun    bool   `json:"dry_run,omitempty"`
+}
+
+// DeleteEnv asks the runner to delete one of its environments.
+type DeleteEnv struct {
+	Envelope
+	RequestID string `json:"request_id"`
+	EnvID     string `json:"env_id"`
+}
+
+// EnvEvent reports progress or the outcome of CreateEnv/DeleteEnv.
+// Reasons: not-enabled, bad-signature, busy, unknown-env, failed and the local refusals
+// (backend-aus, arch-fehlt, ueber-grenzen, zu-wenig-speicher, schon-eine-umgebung, alias-belegt).
+type EnvEvent struct {
+	Envelope
+	RequestID string   `json:"request_id"`
+	EnvID     string   `json:"env_id,omitempty"`
+	Step      string   `json:"step,omitempty"` // started, create, setup, readiness
+	Role      string   `json:"role,omitempty"`
+	Name      string   `json:"name,omitempty"`
+	Roles     []string `json:"roles,omitempty"`
+	Reason    string   `json:"reason,omitempty"`
 }
 
 // RunChecks asks the runner to run the probes of a signed bundle on one alias.
