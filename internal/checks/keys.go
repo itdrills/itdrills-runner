@@ -14,3 +14,6 @@ var devKey string
 
 // DevKeySet reports whether this build trusts a development key.
 func DevKeySet() bool { return devKey != "" }
+
+// ReleaseKeys is the number of ITDrills keys compiled in (without a development key).
+func ReleaseKeys() int { return len(trustedKeys) }

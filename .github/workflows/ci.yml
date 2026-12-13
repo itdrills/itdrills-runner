@@ -17,8 +17,5 @@ jobs:
         run: test -z "$(gofmt -l .)"
       - run: go vet ./...
       - run: go test -race -count=1 ./...
-      - name: build
-        run: |
-          GOOS=linux GOARCH=amd64 go build -o /dev/null ./cmd/itdrills-runner
-          GOOS=linux GOARCH=arm64 go build -o /dev/null ./cmd/itdrills-runner
-          GOOS=darwin GOARCH=arm64 go build -o /dev/null ./cmd/itdrills-runner
+      - name: build (same script as a release)
+        run: scripts/release-build.sh 0.0.0 "$RUNNER_TEMP/dist"

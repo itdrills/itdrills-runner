@@ -134,12 +134,25 @@ runner must be able to reach it over SSH – never put lab VMs on the family's h
 Terminal bytes travel through the ITDrills gateway over TLS. They are not end-to-end encrypted, and they are not
 stored or logged – neither by ITDrills nor by the runner.
 
+## Verify a release
+
+Releases contain static binaries for Linux and macOS (amd64, arm64), `SHA256SUMS` and an SPDX SBOM. They are
+built reproducibly by GitHub Actions; `scripts/release-build.sh` rebuilds them bit for bit.
+
+```bash
+sha256sum -c SHA256SUMS --ignore-missing          # macOS: shasum -a 256 -c SHA256SUMS --ignore-missing
+gh attestation verify itdrills-runner_linux_amd64 --repo itdrills/itdrills-runner
+itdrills-runner version                           # shows how many ITDrills signing keys are compiled in
+```
+
+How releases are made: [RELEASING.md](RELEASING.md).
+
 ## Roadmap
 
 - [x] Protocol v1 design and runner MVP: registration, signed authentication, PTY over SSH for mapped hosts,
       heartbeat, revocation, local emergency stop
 - [ ] Server side in ITDrills: registration page, runner status, provider `runner`
-- [ ] Signed releases (goreleaser, cosign, SBOM)
+- [x] Reproducible releases with signed provenance and SBOM (draft until a maintainer publishes)
 - [ ] Key rotation command, ssh-agent support
 - [x] Opt-in check commands (readiness): signed bundles, per-host opt-in, exit codes only
       (active once the first ITDrills key is compiled in)
