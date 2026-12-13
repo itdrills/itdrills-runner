@@ -23,6 +23,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/itdrills/itdrills-runner/internal/config"
+	"github.com/itdrills/itdrills-runner/internal/envs"
 	"github.com/itdrills/itdrills-runner/internal/identity"
 	"github.com/itdrills/itdrills-runner/internal/protocol"
 )
@@ -106,6 +107,10 @@ func (r *Runner) Run(ctx context.Context) error {
 		if errors.Is(err, ErrStopped) {
 			continue // terminals are closed; wait above until the stop is cleared
 		}
+		if errors.Is(err, errAliasesChanged) {
+			backoff = time.Second
+			continue // reconnect at once with the new aliases
+		}
 		if time.Since(start) > time.Minute {
 			backoff = time.Second // was connected for a while: start over
 		}
@@ -154,7 +159,7 @@ func (r *Runner) session(parent context.Context) error {
 		Envelope:      protocol.New(protocol.TypeHello),
 		RunnerVersion: r.Version,
 		Capabilities:  r.capabilities(),
-		Aliases:       r.Config.Aliases(),
+		Aliases:       r.aliases(),
 	}
 	if r.checksEnabled() {
 		hello.CheckAliases = r.Config.CheckAliases()
@@ -229,6 +234,7 @@ func (r *Runner) heartbeat(ctx context.Context, cancel context.CancelCauseFunc, 
 func (r *Runner) watchStop(ctx context.Context, cancel context.CancelCauseFunc) {
 	t := time.NewTicker(r.PollStop)
 	defer t.Stop()
+	stamp := envs.Stamp(r.Config.StateDir)
 	for {
 		select {
 		case <-ctx.Done():
@@ -239,8 +245,40 @@ func (r *Runner) watchStop(ctx context.Context, cancel context.CancelCauseFunc) 
 				cancel(ErrStopped)
 				return
 			}
+			if now := envs.Stamp(r.Config.StateDir); now != stamp {
+				r.Log.Info("environments changed: announcing aliases again")
+				cancel(errAliasesChanged)
+				return
+			}
 		}
 	}
+}
+
+// errAliasesChanged ends a control session so the next hello carries the new aliases.
+var errAliasesChanged = errors.New("aliases changed")
+
+// find returns the host for an alias: config.yaml first, then ready environments (ADR 0011).
+func (r *Runner) find(alias string) (config.Host, bool) {
+	if h, ok := r.Config.Find(alias); ok {
+		return h, true
+	}
+	for _, h := range envs.Hosts(r.Config.StateDir) {
+		if h.Alias == alias {
+			return h, true
+		}
+	}
+	return config.Host{}, false
+}
+
+// aliases are the configured hosts plus the roles of ready environments.
+func (r *Runner) aliases() []string {
+	out := r.Config.Aliases()
+	for _, h := range envs.Hosts(r.Config.StateDir) {
+		if _, taken := r.Config.Find(h.Alias); !taken {
+			out = append(out, h.Alias)
+		}
+	}
+	return out
 }
 
 func (r *Runner) startStream(ctx context.Context, ctrl *websocket.Conn, msg protocol.OpenPTY) {
@@ -252,7 +290,7 @@ func (r *Runner) startStream(ctx context.Context, ctrl *websocket.Conn, msg prot
 	if !protocol.ValidStreamID(msg.StreamID) {
 		return // nothing sensible to answer to
 	}
-	host, ok := r.Config.Find(msg.Alias)
+	host, ok := r.find(msg.Alias)
 	if !protocol.ValidAlias(msg.Alias) || !ok {
 		fail("unknown-alias")
 		return

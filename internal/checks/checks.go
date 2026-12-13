@@ -63,18 +63,7 @@ func Verify(bundle []byte, signature string, trusted []ed25519.PublicKey) (*Bund
 	if len(bundle) == 0 || len(bundle) > MaxBundleBytes {
 		return nil, fmt.Errorf("check bundle: size %d out of range", len(bundle))
 	}
-	sig, err := base64.StdEncoding.DecodeString(signature)
-	if err != nil || len(sig) != ed25519.SignatureSize {
-		return nil, ErrBadSignature
-	}
-	ok := false
-	for _, k := range trusted {
-		if len(k) == ed25519.PublicKeySize && ed25519.Verify(k, bundle, sig) {
-			ok = true
-			break
-		}
-	}
-	if !ok {
+	if !SignedBy(bundle, signature, trusted) {
 		return nil, ErrBadSignature
 	}
 	var b Bundle
@@ -126,6 +115,21 @@ func (b *Bundle) For(role string) []Probe {
 	return out
 }
 
+// SignedBy reports whether signature (base64) over data verifies with one of the keys. Shared
+// with environment bundles (ADR 0011), which use the same offline keys and a different format.
+func SignedBy(data []byte, signature string, trusted []ed25519.PublicKey) bool {
+	sig, err := base64.StdEncoding.DecodeString(signature)
+	if err != nil || len(sig) != ed25519.SignatureSize {
+		return false
+	}
+	for _, k := range trusted {
+		if len(k) == ed25519.PublicKeySize && ed25519.Verify(k, data, sig) {
+			return true
+		}
+	}
+	return false
+}
+
 // ParseKeys decodes base64 raw Ed25519 public keys.
 func ParseKeys(encoded []string) ([]ed25519.PublicKey, error) {
 	out := make([]ed25519.PublicKey, 0, len(encoded))
@@ -141,7 +145,11 @@ func ParseKeys(encoded []string) ([]ed25519.PublicKey, error) {
 
 // Trusted returns the ITDrills keys compiled into this runner (see keys.go).
 func Trusted() []ed25519.PublicKey {
-	keys, err := ParseKeys(trustedKeys)
+	encoded := trustedKeys
+	if devKey != "" {
+		encoded = append(append([]string{}, trustedKeys...), devKey)
+	}
+	keys, err := ParseKeys(encoded)
 	if err != nil {
 		panic(err) // a broken key in the source is a build error, never a runtime choice
 	}

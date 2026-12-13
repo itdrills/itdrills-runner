@@ -26,6 +26,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/itdrills/itdrills-runner/internal/config"
+	"github.com/itdrills/itdrills-runner/internal/envs"
 	"github.com/itdrills/itdrills-runner/internal/identity"
 	"github.com/itdrills/itdrills-runner/internal/protocol"
 )
@@ -572,5 +573,28 @@ func TestEndpoint(t *testing.T) {
 	}
 	if got := endpoint("http://127.0.0.1:8080", "/x"); got != "ws://127.0.0.1:8080/x" {
 		t.Fatal(got)
+	}
+}
+
+func TestReadyEnvironmentIsAnnouncedAsAlias(t *testing.T) {
+	e := setup(t, nil)
+	e.control(t)
+	e.f.event(t, protocol.TypeHello)
+	env := &envs.Env{
+		ID: "abc123", Course: "linux-networking", Chapter: "tag01", ManifestVersion: 1, Backend: "multipass",
+		Status: envs.StatusReady, CreatedAt: time.Now(), HostKey: e.ssh.hostKey,
+		Machines: []envs.Machine{{Role: "netz", Name: "itd-abc123-netz", Address: "192.168.64.7"}},
+	}
+	if err := envs.Save(e.runner.Config.StateDir, env); err != nil {
+		t.Fatal(err)
+	}
+	e.control(t) // reconnects with the new aliases
+	hello := e.f.event(t, protocol.TypeHello)
+	raw, _ := json.Marshal(hello)
+	if !strings.Contains(string(raw), `"aliases":["lab","netz"]`) || strings.Contains(string(raw), "192.168.64.7") {
+		t.Fatalf("unexpected hello: %s", raw)
+	}
+	if h, ok := e.runner.find("netz"); !ok || h.User != envs.Learner || h.Address != "192.168.64.7" {
+		t.Fatalf("find: %+v %v", h, ok)
 	}
 }

@@ -32,11 +32,27 @@ type Host struct {
 	Checks bool `yaml:"checks"`
 }
 
+// Multipass allows the runner to create throw-away machines with the local multipass CLI
+// (ADR 0011). Off unless enabled; every environment must fit into the limits.
+type Multipass struct {
+	Enabled     bool   `yaml:"enabled"`
+	Binary      string `yaml:"binary"` // default "multipass" in PATH
+	MaxCPUs     int    `yaml:"max_cpus"`
+	MaxMemoryGB int    `yaml:"max_memory_gb"`
+	MaxDiskGB   int    `yaml:"max_disk_gb"`
+}
+
+// Environments lists the backends the runner may create machines with.
+type Environments struct {
+	Multipass Multipass `yaml:"multipass"`
+}
+
 // Config is the content of config.yaml.
 type Config struct {
-	Server   string `yaml:"server"`
-	StateDir string `yaml:"state_dir"`
-	Hosts    []Host `yaml:"hosts"`
+	Server       string       `yaml:"server"`
+	StateDir     string       `yaml:"state_dir"`
+	Hosts        []Host       `yaml:"hosts"`
+	Environments Environments `yaml:"environments"`
 }
 
 // Load reads and validates the configuration file.
@@ -71,8 +87,13 @@ func (c *Config) validate() error {
 	if c.StateDir == "" {
 		return errors.New("state_dir is required")
 	}
-	if len(c.Hosts) == 0 {
-		return errors.New("hosts: at least one host is required")
+	if mp := c.Environments.Multipass; mp.Enabled {
+		if mp.MaxCPUs < 1 || mp.MaxMemoryGB < 1 || mp.MaxDiskGB < 10 {
+			return errors.New("environments.multipass: set max_cpus, max_memory_gb and max_disk_gb")
+		}
+	}
+	if len(c.Hosts) == 0 && !c.Environments.Multipass.Enabled {
+		return errors.New("hosts: at least one host is required (or enable environments.multipass)")
 	}
 	seen := map[string]bool{}
 	for i := range c.Hosts {

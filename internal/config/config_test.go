@@ -76,3 +76,22 @@ func TestHTTPOnlyForLocalhost(t *testing.T) {
 		t.Fatalf("localhost over http should be allowed for tests: %v", err)
 	}
 }
+
+func TestEnvironmentsNeedLimitsAndMakeHostsOptional(t *testing.T) {
+	dir := t.TempDir()
+	write := func(body string) string {
+		p := filepath.Join(dir, "c.yaml")
+		_ = os.WriteFile(p, []byte("state_dir: "+dir+"\n"+body), 0o600)
+		return p
+	}
+	if _, err := Load(write("")); err == nil {
+		t.Fatal("no hosts and no environments accepted")
+	}
+	if _, err := Load(write("environments:\n  multipass:\n    enabled: true\n")); err == nil {
+		t.Fatal("multipass without limits accepted")
+	}
+	c, err := Load(write("environments:\n  multipass:\n    enabled: true\n    max_cpus: 4\n    max_memory_gb: 8\n    max_disk_gb: 60\n"))
+	if err != nil || !c.Environments.Multipass.Enabled || len(c.Hosts) != 0 {
+		t.Fatalf("%+v %v", c, err)
+	}
+}
