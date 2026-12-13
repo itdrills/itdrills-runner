@@ -475,7 +475,7 @@ func TestRevokedIdentityCannotReconnect(t *testing.T) {
 	}
 }
 
-func TestEmergencyStopClosesEverything(t *testing.T) {
+func TestEmergencyStopClosesEverythingAndStartReconnects(t *testing.T) {
 	e := setup(t, nil)
 	ctrl := e.control(t)
 	e.f.send(t, ctrl, open("lab", "stream-0004"))
@@ -484,20 +484,67 @@ func TestEmergencyStopClosesEverything(t *testing.T) {
 	if err := identity.SetStop(e.runner.Config.StateDir, true); err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case err := <-e.done:
-		if !errors.Is(err, ErrStopped) {
-			t.Fatalf("got %v", err)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("runner ignored the emergency stop")
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	for {
 		if _, _, err := sc.conn.Read(ctx); err != nil {
 			break // stream closed
 		}
+	}
+	for {
+		if _, _, err := ctrl.Read(ctx); err != nil {
+			break // control connection closed
+		}
+	}
+	select {
+	case err := <-e.done:
+		t.Fatalf("runner exited on emergency stop (%v); it must wait for start", err)
+	case c := <-e.f.ctrl:
+		_ = c
+		t.Fatal("runner reconnected while the emergency stop was set")
+	case <-time.After(500 * time.Millisecond):
+	}
+	if err := identity.SetStop(e.runner.Config.StateDir, false); err != nil {
+		t.Fatal(err)
+	}
+	_ = e.control(t) // reconnects after start
+}
+
+func TestRegisterAndSaveUsesAFreshKeyAndKeepsTheOldOneOnFailure(t *testing.T) {
+	f := newFakeServer(t)
+	dir := filepath.Join(t.TempDir(), "state")
+	first, err := RegisterAndSave(context.Background(), f.srv.URL, dir, "good-token", "n", "v")
+	if err != nil || first.RunnerID != "r1" || first.Previous != "" {
+		t.Fatalf("first: %+v %v", first, err)
+	}
+	key1, _ := os.ReadFile(filepath.Join(dir, "runner.key"))
+	if _, err := RegisterAndSave(context.Background(), f.srv.URL, dir, "wrong", "n", "v"); err == nil {
+		t.Fatal("wrong token accepted")
+	}
+	if kept, _ := os.ReadFile(filepath.Join(dir, "runner.key")); string(kept) != string(key1) {
+		t.Fatal("failed registration replaced the identity")
+	}
+	if _, err := RegisterAndSave(context.Background(), f.srv.URL, dir, "good-token", "n", "v"); err != nil {
+		t.Fatal(err)
+	}
+	if key2, _ := os.ReadFile(filepath.Join(dir, "runner.key")); string(key2) == string(key1) {
+		t.Fatal("re-registration reused the old key (a revoked key would be refused)")
+	}
+	state, err := identity.LoadState(dir)
+	if err != nil || state.RunnerID != "r1" || state.Server != f.srv.URL {
+		t.Fatalf("state %+v %v", state, err)
+	}
+}
+
+func TestRegisterAndSaveExplainsAMissingStateDirectory(t *testing.T) {
+	parent := t.TempDir()
+	if err := os.Chmod(parent, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(parent, 0o700) })
+	_, err := RegisterAndSave(context.Background(), "http://127.0.0.1:1", filepath.Join(parent, "state"), "t", "n", "v")
+	if err == nil || !strings.Contains(err.Error(), "sudo install -d -m 700") {
+		t.Fatalf("expected a hint, got %v", err)
 	}
 }
 

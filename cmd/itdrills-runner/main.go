@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"syscall"
 
 	"github.com/itdrills/itdrills-runner/internal/checks"
@@ -17,8 +18,32 @@ import (
 	"github.com/itdrills/itdrills-runner/internal/runner"
 )
 
-// version is set at build time (-ldflags "-X main.version=…").
+// version is set at build time (-ldflags "-X main.version=…"); source builds show the commit.
 var version = "dev"
+
+func init() {
+	if version != "dev" {
+		return
+	}
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return
+	}
+	var rev, dirty string
+	for _, s := range info.Settings {
+		switch s.Key {
+		case "vcs.revision":
+			rev = s.Value
+		case "vcs.modified":
+			if s.Value == "true" {
+				dirty = "-dirty"
+			}
+		}
+	}
+	if len(rev) >= 7 {
+		version = "dev-" + rev[:7] + dirty
+	}
+}
 
 const usage = `itdrills-runner – connect your own lab machines to the ITDrills browser terminal
 
@@ -26,8 +51,8 @@ Usage:
   itdrills-runner register -config config.yaml -name NAME TOKEN   register once with a single-use token
   itdrills-runner run      -config config.yaml                    connect and serve terminals
   itdrills-runner check    -config config.yaml                    validate the configuration
-  itdrills-runner stop     -config config.yaml                    emergency stop: close all terminals
-  itdrills-runner start    -config config.yaml                    clear the emergency stop
+  itdrills-runner stop     -config config.yaml                    emergency stop: close all terminals, disconnect
+  itdrills-runner start    -config config.yaml                    clear the emergency stop, reconnect
   itdrills-runner version
 
 Maintainers of ITDrills only (offline machine, never on the server):
@@ -82,9 +107,17 @@ func dispatch(cmd, cfgPath, name string, rest []string, log *slog.Logger) error 
 		fmt.Printf("configuration ok: %d host(s): %v\n", len(cfg.Hosts), cfg.Aliases())
 		return nil
 	case "stop":
-		return identity.SetStop(cfg.StateDir, true)
+		if err := identity.SetStop(cfg.StateDir, true); err != nil {
+			return err
+		}
+		fmt.Println("emergency stop set: all terminals close within seconds and the runner disconnects – `itdrills-runner start` reconnects it")
+		return nil
 	case "start":
-		return identity.SetStop(cfg.StateDir, false)
+		if err := identity.SetStop(cfg.StateDir, false); err != nil {
+			return err
+		}
+		fmt.Println("emergency stop cleared: a running service reconnects within seconds")
+		return nil
 	case "register":
 		if len(rest) != 1 {
 			return errors.New("register needs exactly one TOKEN argument")
@@ -93,18 +126,14 @@ func dispatch(cmd, cfgPath, name string, rest []string, log *slog.Logger) error 
 			host, _ := os.Hostname()
 			name = host
 		}
-		id, err := identity.LoadOrCreate(cfg.StateDir)
+		enrolled, err := runner.RegisterAndSave(ctx, cfg.Server, cfg.StateDir, rest[0], name, version)
 		if err != nil {
 			return err
 		}
-		runnerID, err := runner.Register(ctx, cfg.Server, rest[0], name, version, id)
-		if err != nil {
-			return err
+		fmt.Printf("registered as %s – start it with: itdrills-runner run -config %s\n", enrolled.RunnerID, cfgPath)
+		if enrolled.Previous != "" {
+			fmt.Printf("this replaces the earlier registration %s – revoke it in ITDrills if it is still listed\n", enrolled.Previous)
 		}
-		if err := identity.SaveState(cfg.StateDir, identity.State{RunnerID: runnerID, Server: cfg.Server}); err != nil {
-			return err
-		}
-		fmt.Printf("registered as %s – start it with: itdrills-runner run -config %s\n", runnerID, cfgPath)
 		return nil
 	case "run":
 		id, err := identity.Load(cfg.StateDir)

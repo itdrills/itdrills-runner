@@ -65,3 +65,41 @@ func Register(ctx context.Context, server, token, name, version string, id *iden
 	}
 	return out.RunnerID, nil
 }
+
+// Enrollment is the result of RegisterAndSave.
+type Enrollment struct {
+	RunnerID string
+	Previous string // runner id of an earlier registration that this one replaced, if any
+}
+
+// RegisterAndSave registers with a fresh key pair and stores key and state only after the
+// server accepted it. A new key every time means a revoked or stale identity never blocks a
+// new registration, and a failed attempt leaves the previous identity untouched.
+func RegisterAndSave(ctx context.Context, server, stateDir, token, name, version string) (Enrollment, error) {
+	if err := identity.EnsureDir(stateDir); err != nil {
+		return Enrollment{}, err
+	}
+	var out Enrollment
+	if prev, err := identity.LoadState(stateDir); err == nil {
+		out.Previous = prev.RunnerID
+	}
+	id, err := identity.Rotate()
+	if err != nil {
+		return Enrollment{}, err
+	}
+	runnerID, err := Register(ctx, server, token, name, version, id)
+	if err != nil {
+		return Enrollment{}, err
+	}
+	if err := id.Save(stateDir); err != nil {
+		return Enrollment{}, err
+	}
+	if err := identity.SaveState(stateDir, identity.State{RunnerID: runnerID, Server: server}); err != nil {
+		return Enrollment{}, err
+	}
+	out.RunnerID = runnerID
+	if out.Previous == runnerID {
+		out.Previous = ""
+	}
+	return out, nil
+}
