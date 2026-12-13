@@ -35,13 +35,19 @@ func envBundle() []byte {
 type memBackend struct {
 	mu       sync.Mutex
 	machines map[string]bool
+	block    bool // Launch waits until cancelled (a slow download)
 }
 
 func (b *memBackend) Name() string { return "multipass" }
-func (b *memBackend) Launch(_ context.Context, name string, _ envs.Node, _ string) error {
+func (b *memBackend) Launch(ctx context.Context, name string, _ envs.Node, _ string) error {
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	b.machines[name] = true
+	block := b.block
+	b.mu.Unlock()
+	if block {
+		<-ctx.Done()
+		return ctx.Err()
+	}
 	return nil
 }
 func (b *memBackend) Address(context.Context, string) (string, error) { return "127.0.0.1", nil }
@@ -191,5 +197,23 @@ func TestEnvNeedsTrustedKeys(t *testing.T) {
 	e.f.send(t, ctrl, protocol.CreateEnv{Envelope: protocol.New(protocol.TypeCreateEnv), RequestID: "env-req-0020", Bundle: "e30=", Signature: "x"})
 	if ev := e.f.event(t, protocol.TypeEnvError); ev["reason"] != "not-enabled" {
 		t.Fatalf("got %v", ev)
+	}
+}
+
+func TestDeleteCancelsAnEnvironmentBeingCreated(t *testing.T) {
+	et := setupEnvs(t)
+	et.backend.block = true
+	ctrl := et.control(t)
+	et.f.event(t, protocol.TypeHello)
+	et.f.send(t, ctrl, et.create("env-req-0030", envBundle(), false))
+	started := et.f.event(t, protocol.TypeEnvProgress)
+	et.f.event(t, protocol.TypeEnvProgress) // create: Launch now hangs
+	id := started["env_id"].(string)
+	et.f.send(t, ctrl, protocol.DeleteEnv{Envelope: protocol.New(protocol.TypeDeleteEnv), RequestID: "env-req-0031", EnvID: id})
+	if ev := et.f.event(t, protocol.TypeEnvError); ev["request_id"] != "env-req-0030" || ev["env_id"] != id {
+		t.Fatalf("creation must end with an error: %v", ev)
+	}
+	if ev := et.f.event(t, protocol.TypeEnvDeleted); ev["env_id"] != id || et.backend.count() != 0 {
+		t.Fatalf("delete: %v, machines %d", ev, et.backend.count())
 	}
 }

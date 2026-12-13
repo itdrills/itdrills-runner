@@ -62,6 +62,23 @@ func (r *Runner) sendCtrl(v any) {
 	_ = writeJSON(ctx, c, v)
 }
 
+// creation is an environment being created; delete-env for it cancels Up and waits.
+type creation struct {
+	envID  string
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+// envIdle reports whether no environment is being created or deleted. The runner announces new
+// aliases only then, so env-ready / env-deleted still go out on the connection that asked.
+func (r *Runner) envIdle() bool {
+	if !r.envBusy.TryLock() {
+		return false
+	}
+	r.envBusy.Unlock()
+	return true
+}
+
 func envEvent(typ, requestID string) protocol.EnvEvent {
 	return protocol.EnvEvent{Envelope: protocol.New(typ), RequestID: requestID}
 }
@@ -114,15 +131,32 @@ func (r *Runner) createEnv(msg protocol.CreateEnv) {
 		fail("busy", "")
 		return
 	}
+	ctx, cancel := context.WithCancel(r.runCtx)
+	c := &creation{cancel: cancel, done: make(chan struct{})}
 	m.Step = func(s envs.Step) {
+		if s.Kind == envs.StepStarted {
+			r.mu.Lock()
+			c.envID = s.EnvID
+			r.mu.Unlock()
+		}
 		ev := envEvent(protocol.TypeEnvProgress, msg.RequestID)
 		ev.EnvID, ev.Step, ev.Role, ev.Name = s.EnvID, s.Kind, s.Role, s.Name
 		r.sendCtrl(ev)
 	}
+	r.mu.Lock()
+	r.creating = c
+	r.mu.Unlock()
 	go func() {
 		defer r.envBusy.Unlock()
-		r.Log.Info("creating environment", "course", bundle.Course, "chapter", bundle.Chapter, "backend", m.Backend)
-		e, err := m.Up(r.runCtx, bundle)
+		defer close(c.done)
+		defer func() {
+			cancel()
+			r.mu.Lock()
+			r.creating = nil
+			r.mu.Unlock()
+		}()
+		r.Log.Info("creating environment", "course", bundle.Course, "chapter", bundle.Chapter, "backend", m.Backend.Name())
+		e, err := m.Up(ctx, bundle)
 		if err != nil {
 			id := ""
 			if e != nil {
@@ -161,11 +195,20 @@ func (r *Runner) deleteEnv(msg protocol.DeleteEnv) {
 		fail("unknown-env")
 		return
 	}
-	if !r.envBusy.TryLock() {
-		fail("busy")
-		return
-	}
+	r.mu.Lock()
+	c := r.creating
+	creatingThis := c != nil && c.envID == msg.EnvID
+	r.mu.Unlock()
 	go func() {
+		if creatingThis {
+			r.Log.Info("cancelling environment being created", "env", msg.EnvID)
+			c.cancel() // Up stops at its next step and records the failure
+			<-c.done
+		}
+		if !r.envBusy.TryLock() {
+			fail("busy")
+			return
+		}
 		defer r.envBusy.Unlock()
 		if err := r.manager().Delete(r.runCtx, msg.EnvID); err != nil {
 			r.Log.Warn("deleting environment failed", "env", msg.EnvID, "error", err)

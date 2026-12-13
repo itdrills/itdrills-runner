@@ -64,7 +64,7 @@ for another, because purpose, stream id, nonce and time are signed.
 | runner → server | `checks-result` | `request_id`, `results`: `[{id, ok, exit}]` – exit codes only, never output |
 | runner → server | `checks-error` | `request_id`, `reason`: `not-enabled`, `bad-signature`, `unknown-alias`, `busy`, `ssh-failed` |
 | server → runner | `create-env` | `request_id`, `bundle` (base64 of the exact signed bytes, ≤ 256 KiB), `signature`, `dry_run` (only check whether it fits) |
-| server → runner | `delete-env` | `request_id`, `env_id` |
+| server → runner | `delete-env` | `request_id`, `env_id` – cancels the environment if it is still being created |
 | runner → server | `env-checked` | `request_id` – answer to a dry run: it fits |
 | runner → server | `env-progress` | `request_id`, `env_id`, `step` (`started`, `create`, `setup`, `readiness`), `role`, `name` |
 | runner → server | `env-ready` | `request_id`, `env_id`, `roles` |
@@ -77,7 +77,7 @@ compiled in and at least one host with `checks: true`.
 `hello` lists the capability `env`, `env_backends` and `environments` (`[{id, course, chapter, backend, status, roles}]`,
 no addresses) only if `environments:` enables a backend in `config.yaml` and the runner has a trusted ITDrills key.
 Creating an environment outlives the control connection: when an environment becomes ready or is deleted, the
-runner reconnects and announces its aliases again; events that happen while it is disconnected are not repeated,
+runner reconnects and announces its aliases again (only after the answer to the request that caused it went out); events that happen while it is disconnected are not repeated,
 the next `hello` carries the state. Control messages from the server may be up to 384 KiB (bundle included).
 
 Unknown message types are ignored; a different major version (`v`) closes the connection with a clear message.

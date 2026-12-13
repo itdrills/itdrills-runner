@@ -61,6 +61,7 @@ type Runner struct {
 	checkBusy sync.Mutex // one check run at a time
 	envBusy   sync.Mutex // one environment created or deleted at a time
 	runCtx    context.Context
+	creating  *creation // the environment being created, if any (guarded by mu)
 	mu        sync.Mutex
 	streams   map[string]context.CancelFunc
 	ctrl      *websocket.Conn // current control connection, for environment events
@@ -267,7 +268,7 @@ func (r *Runner) watchStop(ctx context.Context, cancel context.CancelCauseFunc) 
 				cancel(ErrStopped)
 				return
 			}
-			if now := envs.Stamp(r.Config.StateDir); now != stamp {
+			if now := envs.Stamp(r.Config.StateDir); now != stamp && r.envIdle() {
 				r.Log.Info("environments changed: announcing aliases again")
 				cancel(errAliasesChanged)
 				return
