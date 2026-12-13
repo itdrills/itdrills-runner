@@ -75,6 +75,11 @@ func main() {
 	cmd, args := os.Args[1], os.Args[2:]
 	if cmd == "version" {
 		fmt.Println(version)
+		if n := checks.ReleaseKeys(); n == 0 {
+			fmt.Println("ITDrills signing keys: none – check commands and new environments stay off")
+		} else {
+			fmt.Printf("ITDrills signing keys: %d\n", n)
+		}
 		if checks.DevKeySet() {
 			fmt.Println("development build: trusts a test signing key – never use it with itdrills.com")
 		}
