@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"golang.org/x/crypto/ssh"
@@ -67,10 +68,28 @@ func Load(path string) (*Config, error) {
 	if err := dec.Decode(&c); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
+	c.StateDir = expandHome(c.StateDir)
+	c.Environments.Multipass.Binary = expandHome(c.Environments.Multipass.Binary)
+	for i := range c.Hosts {
+		c.Hosts[i].IdentityFile = expandHome(c.Hosts[i].IdentityFile)
+	}
 	if err := c.validate(); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	return &c, nil
+}
+
+// expandHome turns a leading "~/" into the user's home directory, so a config for a runner that
+// runs as the user (Multipass on a laptop) can say state_dir: ~/.local/state/itdrills-runner.
+func expandHome(p string) string {
+	if !strings.HasPrefix(p, "~/") {
+		return p
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return p
+	}
+	return filepath.Join(home, p[2:])
 }
 
 func (c *Config) validate() error {
