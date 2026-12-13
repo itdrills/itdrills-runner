@@ -50,6 +50,7 @@ and disconnects the runner; the service keeps running. `itdrills-runner start` r
 
 Registering again (for example after you revoked the runner in ITDrills) needs only a new token:
 `register` always creates a fresh key, and keeps the old one if the new registration fails.
+Then restart the service: `sudo systemctl restart itdrills-runner`.
 
 ## Data handling
 
