@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"golang.org/x/crypto/ssh"
@@ -43,9 +44,41 @@ type Multipass struct {
 	MaxDiskGB   int    `yaml:"max_disk_gb"`
 }
 
+// Proxmox allows the runner to clone throw-away VMs in a homelab (ADR 0011, EW-513). The API token
+// in token_file must only have rights on the pool; the runner never touches VMs outside it.
+type Proxmox struct {
+	Enabled   bool   `yaml:"enabled"`
+	URL       string `yaml:"url"`        // https://pve.lab:8006
+	TokenFile string `yaml:"token_file"` // one line: user@realm!tokenid=secret, mode 0600
+	// TLS: the SHA-256 fingerprint of the certificate (as the Proxmox web UI shows it) or a CA file.
+	// Without either, the system roots must trust the certificate. There is no "insecure".
+	Fingerprint string            `yaml:"fingerprint"`
+	CAFile      string            `yaml:"ca_file"`
+	Node        string            `yaml:"node"`
+	Pool        string            `yaml:"pool"`
+	Storage     string            `yaml:"storage"`
+	Bridge      string            `yaml:"bridge"`    // own network, never the family's home network
+	Templates   map[string]string `yaml:"templates"` // image → cloud-init template, e.g. ubuntu-24.04: ubuntu-2404-cloudinit
+	MaxCPUs     int               `yaml:"max_cpus"`
+	MaxMemoryGB int               `yaml:"max_memory_gb"`
+	MaxDiskGB   int               `yaml:"max_disk_gb"`
+}
+
 // Environments lists the backends the runner may create machines with.
 type Environments struct {
 	Multipass Multipass `yaml:"multipass"`
+	Proxmox   Proxmox   `yaml:"proxmox"`
+}
+
+// Backend returns the enabled backend ("multipass", "proxmox") or "".
+func (e Environments) Backend() string {
+	switch {
+	case e.Multipass.Enabled:
+		return "multipass"
+	case e.Proxmox.Enabled:
+		return "proxmox"
+	}
+	return ""
 }
 
 // Config is the content of config.yaml.
@@ -70,6 +103,8 @@ func Load(path string) (*Config, error) {
 	}
 	c.StateDir = expandHome(c.StateDir)
 	c.Environments.Multipass.Binary = expandHome(c.Environments.Multipass.Binary)
+	c.Environments.Proxmox.TokenFile = expandHome(c.Environments.Proxmox.TokenFile)
+	c.Environments.Proxmox.CAFile = expandHome(c.Environments.Proxmox.CAFile)
 	for i := range c.Hosts {
 		c.Hosts[i].IdentityFile = expandHome(c.Hosts[i].IdentityFile)
 	}
@@ -111,8 +146,14 @@ func (c *Config) validate() error {
 			return errors.New("environments.multipass: set max_cpus, max_memory_gb and max_disk_gb")
 		}
 	}
-	if len(c.Hosts) == 0 && !c.Environments.Multipass.Enabled {
-		return errors.New("hosts: at least one host is required (or enable environments.multipass)")
+	if c.Environments.Multipass.Enabled && c.Environments.Proxmox.Enabled {
+		return errors.New("environments: enable either multipass or proxmox, not both")
+	}
+	if err := c.Environments.Proxmox.validate(); err != nil {
+		return err
+	}
+	if len(c.Hosts) == 0 && c.Environments.Backend() == "" {
+		return errors.New("hosts: at least one host is required (or enable environments.multipass or environments.proxmox)")
 	}
 	seen := map[string]bool{}
 	for i := range c.Hosts {
@@ -184,4 +225,67 @@ func (c *Config) CheckAliases() []string {
 
 func isLoopback(host string) bool {
 	return host == "localhost" || host == "127.0.0.1" || host == "::1"
+}
+
+var (
+	pveNameRE        = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`)
+	pveFingerprintRE = regexp.MustCompile(`^([0-9A-Fa-f]{2}:){31}[0-9A-Fa-f]{2}$`)
+)
+
+func (p Proxmox) validate() error {
+	if !p.Enabled {
+		return nil
+	}
+	u, err := url.Parse(p.URL)
+	if err != nil || u.Scheme != "https" || u.Host == "" || (u.Path != "" && u.Path != "/") {
+		return errors.New("environments.proxmox.url: use https://host:8006")
+	}
+	if p.Fingerprint != "" && !pveFingerprintRE.MatchString(p.Fingerprint) {
+		return errors.New("environments.proxmox.fingerprint: SHA-256 as AB:CD:… (32 bytes)")
+	}
+	for name, v := range map[string]string{"node": p.Node, "pool": p.Pool, "storage": p.Storage, "bridge": p.Bridge} {
+		if !pveNameRE.MatchString(v) {
+			return fmt.Errorf("environments.proxmox.%s is required (letters, digits, . _ -)", name)
+		}
+	}
+	if len(p.Templates) == 0 {
+		return errors.New("environments.proxmox.templates: name a cloud-init template, e.g. ubuntu-24.04: ubuntu-2404-cloudinit")
+	}
+	for image, tpl := range p.Templates {
+		if !pveNameRE.MatchString(tpl) {
+			return fmt.Errorf("environments.proxmox.templates[%s]: invalid template name", image)
+		}
+	}
+	if p.MaxCPUs < 1 || p.MaxMemoryGB < 1 || p.MaxDiskGB < 10 {
+		return errors.New("environments.proxmox: set max_cpus, max_memory_gb and max_disk_gb")
+	}
+	if p.TokenFile == "" {
+		return errors.New("environments.proxmox.token_file is required")
+	}
+	if _, err := p.Token(); err != nil {
+		return err
+	}
+	return nil
+}
+
+var pveTokenRE = regexp.MustCompile(`^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+![A-Za-z0-9._-]+=[0-9a-fA-F-]{36}$`)
+
+// Token reads the API token. The file must not be readable by others; its content is never logged.
+func (p Proxmox) Token() (string, error) {
+	st, err := os.Stat(p.TokenFile)
+	if err != nil {
+		return "", fmt.Errorf("environments.proxmox.token_file: %w", err)
+	}
+	if st.Mode().Perm()&0o077 != 0 {
+		return "", fmt.Errorf("environments.proxmox.token_file: must not be readable by others (chmod 600 %s)", p.TokenFile)
+	}
+	raw, err := os.ReadFile(p.TokenFile)
+	if err != nil {
+		return "", fmt.Errorf("environments.proxmox.token_file: %w", err)
+	}
+	token := strings.TrimSpace(string(raw))
+	if !pveTokenRE.MatchString(token) {
+		return "", errors.New("environments.proxmox.token_file: expected one line user@realm!tokenid=<secret>")
+	}
+	return token, nil
 }

@@ -75,7 +75,61 @@ itdrills-runner env delete -config config.yaml <ID>
 - Setup output stays on your machine (`<state_dir>/envs/<id>/logs/`).
 - The roles of a ready environment (for example `netz`) become terminal aliases automatically.
 
+## Throw-away environments on Proxmox
 
+**Status: built and tested against a fake Proxmox API; not yet run on a real Proxmox VE.** It needs
+Proxmox VE 8.1 or newer (privileges below are the names of Proxmox VE 9; on 8.x use `VM.Monitor` instead
+of the two `VM.GuestAgent.*`).
+
+How it works:
+
+1. The runner clones your cloud-init template into **one pool**, tags the VM `itdrills`, sets CPU, memory,
+   disk, `net0` on **your bridge** and the built-in cloud-init fields (`ciuser itd-admin`, an SSH key
+   created for this environment, DHCP), then starts it.
+2. Custom cloud-init user data would need a snippet file on the Proxmox host, which an API token cannot
+   upload. So the runner reads the VM's SSH host key **through the Proxmox API** (QEMU guest agent,
+   pinned TLS) – never "trust on first use" – and creates the user `learner` and its own pinned host key
+   over that SSH connection.
+3. Setup and readiness then run exactly as with Multipass.
+
+The runner only touches VMs that are in its pool **and** carry the tag **and** are in its local record
+**and** carry the name prefix `itd-<id>-`. Templates and every other VM are never stopped or deleted.
+
+### Prepare Proxmox (as root on the Proxmox host)
+
+A template with the QEMU guest agent (the Ubuntu cloud image does not include it):
+
+```bash
+apt install libguestfs-tools
+wget https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img
+virt-customize -a noble-server-cloudimg-amd64.img --install qemu-guest-agent
+pveum pool add itdrills --comment "ITDrills runner: throw-away VMs"
+qm create 9000 --name ubuntu-2404-cloudinit --pool itdrills --memory 2048 --cores 2 \
+  --net0 virtio,bridge=vmbr1 --scsihw virtio-scsi-pci --agent 1 --serial0 socket --vga serial0
+qm set 9000 --scsi0 local-lvm:0,import-from=/root/noble-server-cloudimg-amd64.img
+qm set 9000 --ide2 local-lvm:cloudinit --boot order=scsi0
+qm template 9000
+```
+
+A user that may only work in the pool, and its token:
+
+```bash
+pveum role add ITDrillsRunner --privs "VM.Allocate,VM.Audit,VM.Clone,VM.Config.CPU,VM.Config.Memory,VM.Config.Disk,VM.Config.Network,VM.Config.Cloudinit,VM.Config.Options,VM.PowerMgmt,VM.GuestAgent.Audit,VM.GuestAgent.FileRead"
+pveum role add ITDrillsRunnerStorage --privs "Datastore.AllocateSpace,Datastore.Audit"
+pveum role add ITDrillsRunnerNet --privs "SDN.Use"
+pveum user add itdrills@pve --comment "ITDrills runner"
+pveum acl modify /pool/itdrills --users itdrills@pve --roles ITDrillsRunner
+pveum acl modify /storage/local-lvm --users itdrills@pve --roles ITDrillsRunnerStorage
+pveum acl modify /sdn/zones/localnetwork/vmbr1 --users itdrills@pve --roles ITDrillsRunnerNet
+pveum user token add itdrills@pve runner --privsep 0
+```
+
+Put `itdrills@pve!runner=<secret>` into the `token_file` on the runner machine with `chmod 600`. The
+certificate fingerprint for `fingerprint:` is shown by `pvenode cert info`. Optional: `Sys.Audit` on
+`/nodes/<node>` lets the runner check free memory before it creates anything.
+
+The bridge (`vmbr1` above) should be a network of its own with DHCP and internet access for `apt`, and the
+runner must be able to reach it over SSH – never put lab VMs on the family's home network.
 
 Terminal bytes travel through the ITDrills gateway over TLS. They are not end-to-end encrypted, and they are not
 stored or logged – neither by ITDrills nor by the runner.
@@ -91,7 +145,7 @@ stored or logged – neither by ITDrills nor by the runner.
       (active once the first ITDrills key is compiled in)
 - [x] Throw-away environments with Multipass: signed bundles, local limits, own machines only
 - [x] Start environments from the chapter in ITDrills (button)
-- [ ] Proxmox backend (isolated pool, templates, clones)
+- [x] Proxmox backend (isolated pool, templates, clones) – tested against a fake API so far
 
 ## License
 

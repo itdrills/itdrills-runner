@@ -24,3 +24,21 @@ hosts:
 #     max_cpus: 4
 #     max_memory_gb: 8
 #     max_disk_gb: 60
+#
+# Or, in a homelab, Proxmox VE (one backend at a time). The API token may only use the pool; see the
+# README section "Throw-away environments on Proxmox" for the role and the template.
+# environments:
+#   proxmox:
+#     enabled: true
+#     url: https://pve.lab:8006
+#     token_file: /etc/itdrills-runner/proxmox-token   # itdrills@pve!runner=<secret>, chmod 600
+#     fingerprint: "AB:CD:…"                          # pvenode cert info, or ca_file: …
+#     node: pve1
+#     pool: itdrills
+#     storage: local-lvm
+#     bridge: vmbr1                                   # own network, never your home LAN
+#     templates:
+#       ubuntu-24.04: ubuntu-2404-cloudinit
+#     max_cpus: 4
+#     max_memory_gb: 8
+#     max_disk_gb: 60

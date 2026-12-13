@@ -94,6 +94,13 @@ func (m *Manager) Check(b *Bundle) error {
 	if !b.Supports(m.Backend.Name(), arch) {
 		return &Refused{ReasonArch, fmt.Sprintf("this chapter is not prepared for %s on %s", m.Backend.Name(), arch)}
 	}
+	if ic, ok := m.Backend.(ImageChecker); ok {
+		for _, n := range b.Nodes {
+			if !ic.HasImage(n.Image) {
+				return &Refused{ReasonArch, fmt.Sprintf("no template for %s in environments.%s.templates", n.Image, m.Backend.Name())}
+			}
+		}
+	}
 	cpus, mem, disk := b.Totals()
 	if cpus > m.Limits.MaxCPUs || mem > m.Limits.MaxMemoryGB || disk > m.Limits.MaxDiskGB {
 		return &Refused{ReasonLimits, fmt.Sprintf("needs %d CPUs, %d GB memory, %d GB disk; your limits allow %d, %d, %d",
@@ -163,12 +170,23 @@ func (m *Manager) Up(ctx context.Context, b *Bundle) (*Env, error) {
 		}
 		m.progress("creating %s with %s (%d CPU, %d GB)", name, m.Backend.Name(), n.CPUs, n.MemoryGB)
 		m.step(Step{EnvID: id, Kind: StepCreate, Role: n.Role})
-		if err := m.Backend.Launch(ctx, name, n, userData); err != nil {
+		bs, bootstrap := m.Backend.(Bootstrapper)
+		if bootstrap {
+			err = bs.LaunchWithKey(ctx, name, n, admin.Public)
+		} else {
+			err = m.Backend.Launch(ctx, name, n, userData)
+		}
+		if err != nil {
 			return fail(fmt.Errorf("create %s: %w", n.Role, err))
 		}
 		addr, err := m.Backend.Address(ctx, name)
 		if err != nil {
 			return fail(fmt.Errorf("address of %s: %w", n.Role, err))
+		}
+		if bootstrap {
+			if err := m.bootstrap(ctx, bs, name, n.Role, addr, learner, admin, host); err != nil {
+				return fail(fmt.Errorf("prepare %s: %w", n.Role, err))
+			}
 		}
 		e.Machines[len(e.Machines)-1].Address = addr
 		if err := Save(m.StateDir, e); err != nil {
@@ -253,6 +271,28 @@ func (m *Manager) retry(ctx context.Context, f func() error) error {
 	return err
 }
 
+// bootstrap finishes a machine that started with the admin key only (Bootstrapper): it pins the
+// host key read over the hypervisor API, then sets the learner and our own host key as cloud-init
+// would have done. Afterwards the machine is reached with the environment's host key like any other.
+func (m *Manager) bootstrap(ctx context.Context, bs Bootstrapper, name, role, addr string, learner, admin, host KeyPair) error {
+	vmKey, err := bs.HostKey(ctx, name)
+	if err != nil {
+		return err
+	}
+	script, err := BootstrapScript(role, learner, host)
+	if err != nil {
+		return err
+	}
+	t := Target{Address: addr, User: Admin, Key: admin.Private, HostKey: vmKey}
+	return m.retry(ctx, func() error {
+		code, err := m.Exec.Exec(ctx, t, "sudo -n sh -s", script, nil)
+		if err == nil && code != 0 {
+			err = fmt.Errorf("bootstrap exit %d", code)
+		}
+		return err
+	})
+}
+
 // Delete removes an environment: only machines in its record whose names carry its prefix.
 func (m *Manager) Delete(ctx context.Context, id string) error {
 	e, err := Load(m.StateDir, id)
@@ -297,6 +337,15 @@ func FromConfig(cfg *config.Config) *Manager {
 	if mp := cfg.Environments.Multipass; mp.Enabled {
 		m.Backend = &Multipass{Binary: mp.Binary}
 		m.Limits = Limits{MaxCPUs: mp.MaxCPUs, MaxMemoryGB: mp.MaxMemoryGB, MaxDiskGB: mp.MaxDiskGB}
+	}
+	if pc := cfg.Environments.Proxmox; pc.Enabled {
+		// Errors (token file gone, CA unreadable) leave no backend: the chapter then says backend-aus.
+		if pve, err := NewProxmox(pc); err == nil {
+			m.Backend = pve
+			m.Limits = Limits{MaxCPUs: pc.MaxCPUs, MaxMemoryGB: pc.MaxMemoryGB, MaxDiskGB: pc.MaxDiskGB}
+			m.FreeMemory = pve.FreeMemoryGB
+			m.Arch = "amd64" // Proxmox VE runs on x86-64; the runner itself may run elsewhere
+		}
 	}
 	return m
 }

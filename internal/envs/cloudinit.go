@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/pem"
+	"fmt"
 	"strings"
 
 	"golang.org/x/crypto/ssh"
@@ -69,4 +70,31 @@ func UserData(role string, learner, admin, host KeyPair) (string, error) {
 		return "", err
 	}
 	return "#cloud-config\n" + string(out), nil
+}
+
+// BootstrapScript does inside a fresh Proxmox VM what UserData does with cloud-init elsewhere:
+// hostname, the learner with its key and sudo, and our pre-generated host key. It runs as root.
+func BootstrapScript(role string, learner, host KeyPair) (string, error) {
+	for _, v := range []string{role, learner.Public, host.Public, host.Private} {
+		if strings.ContainsAny(v, "'\\") || strings.Contains(v, "ITD_HOST_KEY") {
+			return "", fmt.Errorf("bootstrap: unexpected character in generated value")
+		}
+	}
+	return fmt.Sprintf(`set -eu
+hostnamectl set-hostname '%[1]s'
+id -u %[2]s >/dev/null 2>&1 || useradd -m -s /bin/bash -G sudo %[2]s
+printf '%%s\n' '%[2]s ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/90-itdrills-%[2]s
+chmod 0440 /etc/sudoers.d/90-itdrills-%[2]s
+install -d -m 0700 -o %[2]s -g %[2]s /home/%[2]s/.ssh
+printf '%%s\n' '%[3]s' > /home/%[2]s/.ssh/authorized_keys
+chown %[2]s:%[2]s /home/%[2]s/.ssh/authorized_keys
+chmod 0600 /home/%[2]s/.ssh/authorized_keys
+umask 077
+rm -f /etc/ssh/ssh_host_*_key /etc/ssh/ssh_host_*_key.pub
+cat > /etc/ssh/ssh_host_ed25519_key <<'ITD_HOST_KEY'
+%[4]sITD_HOST_KEY
+printf '%%s\n' '%[5]s' > /etc/ssh/ssh_host_ed25519_key.pub
+chmod 0644 /etc/ssh/ssh_host_ed25519_key.pub
+systemctl restart ssh 2>/dev/null || systemctl restart sshd
+`, role, Learner, learner.Public, host.Private, host.Public), nil
 }
