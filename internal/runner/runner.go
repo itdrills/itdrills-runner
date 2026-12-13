@@ -55,10 +55,15 @@ type Runner struct {
 	// TrustedKeys verify check bundles; nil means the keys compiled into the runner.
 	TrustedKeys  []ed25519.PublicKey
 	CheckTimeout time.Duration
+	// NewManager builds the environment manager; nil means envs.FromConfig (tests override it).
+	NewManager func() *envs.Manager
 
 	checkBusy sync.Mutex // one check run at a time
+	envBusy   sync.Mutex // one environment created or deleted at a time
+	runCtx    context.Context
 	mu        sync.Mutex
 	streams   map[string]context.CancelFunc
+	ctrl      *websocket.Conn // current control connection, for environment events
 }
 
 func (r *Runner) defaults() {
@@ -88,6 +93,7 @@ func (r *Runner) defaults() {
 // systemd service keeps running and `itdrills-runner start` is enough to resume.
 func (r *Runner) Run(ctx context.Context) error {
 	r.defaults()
+	r.runCtx = ctx
 	backoff := time.Second
 	for {
 		if identity.Stopped(r.Config.StateDir) {
@@ -151,7 +157,7 @@ func (r *Runner) session(parent context.Context) error {
 		return fmt.Errorf("dial: %w", err)
 	}
 	defer c.CloseNow()
-	c.SetReadLimit(protocol.MaxMessageBytes)
+	c.SetReadLimit(protocol.MaxControlBytes) // create-env carries a bundle
 	if err := authenticate(ctx, c, r.Identity, r.State.RunnerID, protocol.PurposeControl, ""); err != nil {
 		return err
 	}
@@ -164,10 +170,16 @@ func (r *Runner) session(parent context.Context) error {
 	if r.checksEnabled() {
 		hello.CheckAliases = r.Config.CheckAliases()
 	}
+	if r.envEnabled() {
+		hello.EnvBackends = []string{"multipass"}
+		hello.Environments = r.envSummaries()
+	}
 	if err := writeJSON(ctx, c, hello); err != nil {
 		return err
 	}
 	r.Log.Info("connected", "server", r.State.Server, "aliases", strings.Join(hello.Aliases, ","))
+	r.setCtrl(c)
+	defer r.setCtrl(nil)
 	defer r.closeAllStreams()
 
 	go r.heartbeat(ctx, cancel, c)
@@ -197,6 +209,16 @@ func (r *Runner) session(parent context.Context) error {
 			var msg protocol.RunChecks
 			if json.Unmarshal(raw, &msg) == nil {
 				r.runChecks(ctx, c, msg)
+			}
+		case protocol.TypeCreateEnv:
+			var msg protocol.CreateEnv
+			if json.Unmarshal(raw, &msg) == nil {
+				r.createEnv(msg)
+			}
+		case protocol.TypeDeleteEnv:
+			var msg protocol.DeleteEnv
+			if json.Unmarshal(raw, &msg) == nil {
+				r.deleteEnv(msg)
 			}
 		case protocol.TypeClose:
 			var msg protocol.StreamEvent

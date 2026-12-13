@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/itdrills/itdrills-runner/internal/config"
 )
 
 // Limits are the local caps from config.yaml; an environment above any of them is refused.
@@ -48,7 +50,30 @@ type Manager struct {
 	Arch       string                  // default runtime.GOARCH
 	TakenAlias func(alias string) bool // aliases from config.yaml
 	Progress   func(step string)
+	Step       func(s Step) // structured progress for ITDrills (env-progress)
 	RetryWait  time.Duration
+}
+
+// Step kinds reported while an environment is created.
+const (
+	StepStarted   = "started"
+	StepCreate    = "create"
+	StepSetup     = "setup"
+	StepReadiness = "readiness"
+)
+
+// Step is one stage of Up: only names ITDrills already knows from the bundle, no addresses.
+type Step struct {
+	EnvID string
+	Kind  string
+	Role  string
+	Name  string
+}
+
+func (m *Manager) step(s Step) {
+	if m.Step != nil {
+		m.Step(s)
+	}
 }
 
 func (m *Manager) progress(format string, args ...any) {
@@ -115,6 +140,7 @@ func (m *Manager) Up(ctx context.Context, b *Bundle) (*Env, error) {
 	if err := Save(m.StateDir, e); err != nil {
 		return nil, err
 	}
+	m.step(Step{EnvID: id, Kind: StepStarted})
 	if err := errors.Join(writeKey(m.StateDir, id, "learner.key", learner.Private),
 		writeKey(m.StateDir, id, "admin.key", admin.Private)); err != nil {
 		return nil, err
@@ -136,6 +162,7 @@ func (m *Manager) Up(ctx context.Context, b *Bundle) (*Env, error) {
 			return fail(err)
 		}
 		m.progress("creating %s with %s (%d CPU, %d GB)", name, m.Backend.Name(), n.CPUs, n.MemoryGB)
+		m.step(Step{EnvID: id, Kind: StepCreate, Role: n.Role})
 		if err := m.Backend.Launch(ctx, name, n, userData); err != nil {
 			return fail(fmt.Errorf("create %s: %w", n.Role, err))
 		}
@@ -162,6 +189,7 @@ func (m *Manager) Up(ctx context.Context, b *Bundle) (*Env, error) {
 		}
 		for _, s := range b.Setup {
 			m.progress("setup %s on %s", s.Name, mc.Role)
+			m.step(Step{EnvID: id, Kind: StepSetup, Role: mc.Role, Name: s.Name})
 			log, err := os.OpenFile(filepath.Join(Dir(m.StateDir, e.ID), "logs", mc.Role+"-"+s.Name+".log"),
 				os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 			if err != nil {
@@ -179,6 +207,7 @@ func (m *Manager) Up(ctx context.Context, b *Bundle) (*Env, error) {
 	}
 
 	m.progress("checking readiness")
+	m.step(Step{EnvID: id, Kind: StepReadiness})
 	for _, p := range b.Readiness {
 		var mc *Machine
 		for i := range e.Machines {
@@ -254,4 +283,20 @@ func (m *Manager) Delete(ctx context.Context, id string) error {
 		}
 	}
 	return os.RemoveAll(Dir(m.StateDir, id))
+}
+
+// FromConfig builds the manager for config.yaml: no backend unless environments.multipass is
+// enabled, real SSH, local free memory, and the configured hosts' aliases as taken.
+func FromConfig(cfg *config.Config) *Manager {
+	m := &Manager{
+		StateDir:   cfg.StateDir,
+		Exec:       SSHExecutor{},
+		FreeMemory: FreeMemoryGB,
+		TakenAlias: func(a string) bool { _, ok := cfg.Find(a); return ok },
+	}
+	if mp := cfg.Environments.Multipass; mp.Enabled {
+		m.Backend = &Multipass{Binary: mp.Binary}
+		m.Limits = Limits{MaxCPUs: mp.MaxCPUs, MaxMemoryGB: mp.MaxMemoryGB, MaxDiskGB: mp.MaxDiskGB}
+	}
+	return m
 }

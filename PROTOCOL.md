@@ -53,7 +53,7 @@ for another, because purpose, stream id, nonce and time are signed.
 
 | Direction | Type | Fields |
 |---|---|---|
-| runner → server | `hello` | `runner_version`, `capabilities` (`["pty"]`), `aliases` (names only – never addresses, users or keys) |
+| runner → server | `hello` | `runner_version`, `capabilities` (`pty`, optional `check`, `env`), `aliases` (names only – never addresses, users or keys) |
 | server → runner | `open-pty` | `stream_id`, `alias`, `term`, `rows`, `cols` |
 | runner → server | `stream-ready` | `stream_id` |
 | runner → server | `stream-error` | `stream_id`, `reason`: `unknown-alias`, `limit`, `ssh-failed`, `stream-failed` |
@@ -63,9 +63,22 @@ for another, because purpose, stream id, nonce and time are signed.
 | server → runner | `run-checks` | `request_id`, `alias`, `bundle` (base64 of the exact signed bytes, ≤ 32 KiB), `signature` (base64 Ed25519) |
 | runner → server | `checks-result` | `request_id`, `results`: `[{id, ok, exit}]` – exit codes only, never output |
 | runner → server | `checks-error` | `request_id`, `reason`: `not-enabled`, `bad-signature`, `unknown-alias`, `busy`, `ssh-failed` |
+| server → runner | `create-env` | `request_id`, `bundle` (base64 of the exact signed bytes, ≤ 256 KiB), `signature`, `dry_run` (only check whether it fits) |
+| server → runner | `delete-env` | `request_id`, `env_id` |
+| runner → server | `env-checked` | `request_id` – answer to a dry run: it fits |
+| runner → server | `env-progress` | `request_id`, `env_id`, `step` (`started`, `create`, `setup`, `readiness`), `role`, `name` |
+| runner → server | `env-ready` | `request_id`, `env_id`, `roles` |
+| runner → server | `env-deleted` | `request_id`, `env_id` |
+| runner → server | `env-error` | `request_id`, `env_id` (if one was recorded), `reason`: `not-enabled`, `bad-signature`, `busy`, `unknown-env`, `failed`, `backend-aus`, `arch-fehlt`, `ueber-grenzen`, `zu-wenig-speicher`, `schon-eine-umgebung`, `alias-belegt` |
 
 `hello` lists the capability `check` and `check_aliases` only if the runner has at least one trusted ITDrills key
 compiled in and at least one host with `checks: true`.
+
+`hello` lists the capability `env`, `env_backends` and `environments` (`[{id, course, chapter, backend, status, roles}]`,
+no addresses) only if `environments:` enables a backend in `config.yaml` and the runner has a trusted ITDrills key.
+Creating an environment outlives the control connection: when an environment becomes ready or is deleted, the
+runner reconnects and announces its aliases again; events that happen while it is disconnected are not repeated,
+the next `hello` carries the state. Control messages from the server may be up to 384 KiB (bundle included).
 
 Unknown message types are ignored; a different major version (`v`) closes the connection with a clear message.
 
@@ -94,6 +107,14 @@ Login as `root` is refused. There is no free remote command execution.
 - Each probe runs over SSH **without a PTY** and without stdin, one after another, limited to 15 s (exit code 124 on
   timeout). Output is discarded; the runner logs course, chapter, probe id and exit code locally.
 - Maintainers sign with `itdrills-runner keygen-checks -out FILE` (once) and `itdrills-runner sign-checks -key FILE BUNDLE`.
+
+**Environment bundles** (capability `env`, off by default, ADR 0011 of ITDrills):
+
+- Format `itdrills-env/v1`: machines (role, Ubuntu image, CPUs, memory, disk), setup scripts in plain text with
+  their SHA-256, readiness probes; signed with the same offline keys as check bundles.
+- The runner creates **new** machines only (name prefix `itd-<id>-`), runs the setup scripts as root **inside them**
+  and the readiness probes as the learner user. It deletes only machines in its local record carrying that prefix.
+- Limits and free memory are checked locally; the server only receives reason words.
 
 ## Data handling
 

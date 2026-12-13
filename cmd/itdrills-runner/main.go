@@ -230,17 +230,8 @@ func envCommand(cmd, cfgPath, bundlePath string, rest []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	m := &envs.Manager{
-		StateDir:   cfg.StateDir,
-		Exec:       envs.SSHExecutor{},
-		FreeMemory: envs.FreeMemoryGB,
-		TakenAlias: func(a string) bool { _, ok := cfg.Find(a); return ok },
-		Progress:   func(step string) { fmt.Println("·", step) },
-	}
-	if mp := cfg.Environments.Multipass; mp.Enabled {
-		m.Backend = &envs.Multipass{Binary: mp.Binary}
-		m.Limits = envs.Limits{MaxCPUs: mp.MaxCPUs, MaxMemoryGB: mp.MaxMemoryGB, MaxDiskGB: mp.MaxDiskGB}
-	}
+	m := envs.FromConfig(cfg)
+	m.Progress = func(step string) { fmt.Println("·", step) }
 	switch cmd {
 	case "env-up":
 		if bundlePath == "" {
