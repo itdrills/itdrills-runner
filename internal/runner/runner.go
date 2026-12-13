@@ -172,7 +172,7 @@ func (r *Runner) session(parent context.Context) error {
 		hello.CheckAliases = r.Config.CheckAliases()
 	}
 	if r.envEnabled() {
-		hello.EnvBackends = []string{"multipass"}
+		hello.EnvBackends = []string{r.Config.Environments.Backend()}
 		hello.Environments = r.envSummaries()
 	}
 	if err := writeJSON(ctx, c, hello); err != nil {

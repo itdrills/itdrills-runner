@@ -15,7 +15,7 @@ import (
 // envEnabled reports whether the runner offers the "env" capability (ADR 0011): an enabled
 // backend in config.yaml and trusted ITDrills keys to verify environment bundles.
 func (r *Runner) envEnabled() bool {
-	return r.Config.Environments.Multipass.Enabled && len(r.TrustedKeys) > 0
+	return r.Config.Environments.Backend() != "" && len(r.TrustedKeys) > 0
 }
 
 func (r *Runner) manager() *envs.Manager {

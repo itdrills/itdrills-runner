@@ -105,3 +105,42 @@ func TestHomeIsExpanded(t *testing.T) {
 		t.Fatalf("%v %q", err, c.StateDir)
 	}
 }
+
+func TestProxmoxNeedsPoolBridgeTemplateAndAPrivateTokenFile(t *testing.T) {
+	dir := t.TempDir()
+	token := filepath.Join(dir, "proxmox-token")
+	_ = os.WriteFile(token, []byte("itdrills@pve!runner=0b1e5a8c-6f0e-4c1b-9d7e-2f3a4b5c6d7e\n"), 0o600)
+	cfg := func(extra string) string {
+		return "state_dir: " + dir + "\nenvironments:\n  proxmox:\n    enabled: true\n    token_file: " + token +
+			"\n    node: pve1\n    pool: itdrills\n    storage: local-lvm\n    max_cpus: 4\n    max_memory_gb: 8\n    max_disk_gb: 60\n" +
+			"    templates:\n      ubuntu-24.04: ubuntu-2404-cloudinit\n" + extra
+	}
+	good := cfg("    url: https://pve.lab:8006\n    bridge: vmbr1\n")
+	p := filepath.Join(dir, "c.yaml")
+	_ = os.WriteFile(p, []byte(good), 0o600)
+	c, err := Load(p)
+	if err != nil || c.Environments.Backend() != "proxmox" {
+		t.Fatalf("valid proxmox config refused: %v", err)
+	}
+	for name, body := range map[string]string{
+		"http":        cfg("    url: http://pve.lab:8006\n    bridge: vmbr1\n"),
+		"no bridge":   cfg("    url: https://pve.lab:8006\n"),
+		"fingerprint": cfg("    url: https://pve.lab:8006\n    bridge: vmbr1\n    fingerprint: nope\n"),
+		"both":        good + "  multipass:\n    enabled: true\n    max_cpus: 2\n    max_memory_gb: 4\n    max_disk_gb: 20\n",
+	} {
+		_ = os.WriteFile(p, []byte(body), 0o600)
+		if _, err := Load(p); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	_ = os.WriteFile(p, []byte(good), 0o600)
+	_ = os.Chmod(token, 0o644)
+	if _, err := Load(p); err == nil || !strings.Contains(err.Error(), "chmod 600") {
+		t.Fatalf("token readable by others accepted: %v", err)
+	}
+	_ = os.Chmod(token, 0o600)
+	_ = os.WriteFile(token, []byte("root@pam password\n"), 0o600)
+	if _, err := Load(p); err == nil || strings.Contains(err.Error(), "password") {
+		t.Fatalf("bad token: %v (the content must not appear)", err)
+	}
+}
