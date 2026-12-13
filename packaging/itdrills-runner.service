@@ -10,7 +10,8 @@ Group=itdrills-runner
 ExecStart=/usr/local/bin/itdrills-runner run -config /etc/itdrills-runner/config.yaml
 Restart=on-failure
 RestartSec=10
-# exit code after revoke or emergency stop: do not restart in a loop
+# exit code 1 = revoked or broken configuration: do not restart in a loop
+# (the emergency stop keeps the service running, disconnected, until `itdrills-runner start`)
 RestartPreventExitStatus=1
 StateDirectory=itdrills-runner
 StateDirectoryMode=0700

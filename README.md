@@ -35,15 +35,21 @@ so you can work through a course chapter on machines you already run.
 ```bash
 go build -o itdrills-runner ./cmd/itdrills-runner
 sudo install -m 755 itdrills-runner /usr/local/bin/
-sudo useradd --system --home /var/lib/itdrills-runner itdrills-runner
-sudo install -d -m 700 -o itdrills-runner /etc/itdrills-runner
+sudo useradd --system --home /var/lib/itdrills-runner --shell /usr/sbin/nologin itdrills-runner
+sudo install -d -m 700 -o itdrills-runner /etc/itdrills-runner /var/lib/itdrills-runner
 sudo cp examples/config.yaml /etc/itdrills-runner/config.yaml      # then edit it
-itdrills-runner check -config /etc/itdrills-runner/config.yaml
+sudo chown itdrills-runner /etc/itdrills-runner/config.yaml && sudo chmod 600 /etc/itdrills-runner/config.yaml
+sudo -u itdrills-runner itdrills-runner check -config /etc/itdrills-runner/config.yaml
 sudo -u itdrills-runner itdrills-runner register -config /etc/itdrills-runner/config.yaml -name homelab <TOKEN>
-sudo cp packaging/itdrills-runner.service /etc/systemd/system/ && sudo systemctl enable --now itdrills-runner
+sudo cp packaging/itdrills-runner.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now itdrills-runner
 ```
 
-Emergency stop: `itdrills-runner stop -config …` closes every terminal at once; `start` allows new ones again.
+Emergency stop: `sudo -u itdrills-runner itdrills-runner stop -config …` closes every terminal within seconds
+and disconnects the runner; the service keeps running. `itdrills-runner start` reconnects it.
+
+Registering again (for example after you revoked the runner in ITDrills) needs only a new token:
+`register` always creates a fresh key, and keeps the old one if the new registration fails.
 
 ## Data handling
 

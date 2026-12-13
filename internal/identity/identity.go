@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/user"
 	"path/filepath"
 )
 
@@ -34,7 +35,7 @@ type State struct {
 
 // LoadOrCreate reads the key from dir, creating a new one if none exists.
 func LoadOrCreate(dir string) (*Identity, error) {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := EnsureDir(dir); err != nil {
 		return nil, err
 	}
 	path := filepath.Join(dir, keyFile)
@@ -53,6 +54,23 @@ func LoadOrCreate(dir string) (*Identity, error) {
 		return nil, err
 	}
 	return parse(path, raw)
+}
+
+// EnsureDir creates the state directory (mode 0700) and explains how to fix a missing
+// permission, the usual case when the runner user may not write to /var/lib.
+func EnsureDir(dir string) error {
+	err := os.MkdirAll(dir, 0o700)
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, os.ErrPermission) {
+		name := "the runner user"
+		if u, uerr := user.Current(); uerr == nil {
+			name = u.Username
+		}
+		return fmt.Errorf("cannot create state directory %s: %w – create it once with: sudo install -d -m 700 -o %s %s", dir, err, name, dir)
+	}
+	return err
 }
 
 // Load reads an existing key; it fails if there is none.
@@ -99,7 +117,8 @@ func (i *Identity) Sign(msg []byte) string {
 	return base64.StdEncoding.EncodeToString(ed25519.Sign(i.private, msg))
 }
 
-// Rotate creates a new key pair in memory. Call Save after the server confirmed it.
+// Rotate creates a new key pair in memory (registration, rotation). Call Save after the
+// server confirmed it.
 func Rotate() (*Identity, error) {
 	_, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {

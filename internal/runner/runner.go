@@ -30,8 +30,9 @@ import (
 // ErrRevoked means the server revoked this runner; it must not reconnect.
 var ErrRevoked = errors.New("runner identity revoked by the server – register again")
 
-// ErrStopped means the local emergency stop is set.
-var ErrStopped = errors.New("local emergency stop is set (itdrills-runner stop) – run `itdrills-runner start` to resume")
+// ErrStopped ends a control session when the local emergency stop is set. Run does not return
+// it: the runner stays disconnected until `itdrills-runner start` clears the stop.
+var ErrStopped = errors.New("local emergency stop is set (itdrills-runner stop)")
 
 // Capabilities announced in hello. "check" is added only with a trusted key and at least one
 // host with `checks: true`; "proxmox" comes later and stays off by default.
@@ -81,21 +82,29 @@ func (r *Runner) defaults() {
 	r.TrustedKeys = keysOrDefault(r.TrustedKeys)
 }
 
-// Run keeps the control connection up until ctx ends, the runner is revoked or stopped.
+// Run keeps the control connection up until ctx ends or the runner is revoked. While the
+// local emergency stop is set it stays disconnected and reconnects once it is cleared, so a
+// systemd service keeps running and `itdrills-runner start` is enough to resume.
 func (r *Runner) Run(ctx context.Context) error {
 	r.defaults()
 	backoff := time.Second
 	for {
 		if identity.Stopped(r.Config.StateDir) {
-			return ErrStopped
+			if !r.waitWhileStopped(ctx) {
+				return nil
+			}
+			backoff = time.Second
 		}
 		start := time.Now()
 		err := r.session(ctx)
-		if errors.Is(err, ErrRevoked) || errors.Is(err, ErrStopped) || ctx.Err() != nil {
-			if ctx.Err() != nil {
-				return nil
-			}
+		if ctx.Err() != nil {
+			return nil
+		}
+		if errors.Is(err, ErrRevoked) {
 			return err
+		}
+		if errors.Is(err, ErrStopped) {
+			continue // terminals are closed; wait above until the stop is cleared
 		}
 		if time.Since(start) > time.Minute {
 			backoff = time.Second // was connected for a while: start over
@@ -108,6 +117,24 @@ func (r *Runner) Run(ctx context.Context) error {
 		case <-time.After(wait):
 		}
 		backoff = min(backoff*2, 5*time.Minute)
+	}
+}
+
+// waitWhileStopped blocks while the emergency stop is set; false means ctx ended.
+func (r *Runner) waitWhileStopped(ctx context.Context) bool {
+	r.Log.Warn("emergency stop is set: disconnected, no terminals – run `itdrills-runner start` to reconnect")
+	t := time.NewTicker(r.PollStop)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-t.C:
+			if !identity.Stopped(r.Config.StateDir) {
+				r.Log.Info("emergency stop cleared, reconnecting")
+				return true
+			}
+		}
 	}
 }
 
