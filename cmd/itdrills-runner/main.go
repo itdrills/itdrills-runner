@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"flag"
@@ -18,6 +19,7 @@ import (
 	"github.com/itdrills/itdrills-runner/internal/envs"
 	"github.com/itdrills/itdrills-runner/internal/identity"
 	"github.com/itdrills/itdrills-runner/internal/runner"
+	"github.com/itdrills/itdrills-runner/internal/setup"
 )
 
 // version is set at build time (-ldflags "-X main.version=…"); source builds show the commit.
@@ -49,6 +51,10 @@ func init() {
 
 const usage = `itdrills-runner – connect your own lab machines to the ITDrills browser terminal
 
+Set up (asks everything, no YAML by hand):
+  itdrills-runner configure [-config config.yaml]                 create or extend the configuration, register
+  itdrills-runner config …                                        the same without questions – "itdrills-runner config" lists them
+
 Usage:
   itdrills-runner register -config config.yaml -name NAME TOKEN   register once with a single-use token
   itdrills-runner run      -config config.yaml                    connect and serve terminals
@@ -56,6 +62,9 @@ Usage:
   itdrills-runner stop     -config config.yaml                    emergency stop: close all terminals, disconnect
   itdrills-runner start    -config config.yaml                    clear the emergency stop, reconnect
   itdrills-runner version
+
+-config defaults to $ITDRILLS_RUNNER_CONFIG, else /etc/itdrills-runner/config.yaml if it exists,
+else ~/.config/itdrills-runner/config.yaml.
 
 Throw-away environments (environments: in config.yaml, ADR 0011):
   itdrills-runner env up     -config config.yaml -bundle CHAPTER.env.json   create machines for a chapter
@@ -85,6 +94,13 @@ func main() {
 		}
 		return
 	}
+	if cmd == "configure" || cmd == "config" {
+		if err := setupCommand(cmd, args); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if cmd == "env" {
 		if len(args) == 0 {
 			fmt.Fprint(os.Stderr, usage)
@@ -100,7 +116,7 @@ func main() {
 		return
 	}
 	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
-	cfgPath := fs.String("config", "/etc/itdrills-runner/config.yaml", "configuration file")
+	cfgPath := fs.String("config", setup.DefaultPath(), "configuration file")
 	name := fs.String("name", "", "display name of this runner (register)")
 	bundlePath := fs.String("bundle", "", "environment bundle, signature next to it as .sig (env up)")
 	verbose := fs.Bool("v", false, "debug logging")
@@ -290,4 +306,27 @@ func envCommand(cmd, cfgPath, bundlePath string, rest []string) error {
 		return nil
 	}
 	return fmt.Errorf("unknown command %q\n\n%s", strings.Replace(cmd, "-", " ", 1), usage)
+}
+
+// setupCommand handles `configure` (interactive) and `config …` (EW-518).
+func setupCommand(cmd string, args []string) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if cmd == "config" {
+		return setup.Command(ctx, args, os.Stdin, os.Stdout)
+	}
+	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
+	cfgPath := fs.String("config", setup.DefaultPath(), "configuration file")
+	_ = fs.Parse(args)
+	w := &setup.Wizard{
+		Path: *cfgPath,
+		In:   bufio.NewReader(os.Stdin),
+		Out:  os.Stdout,
+		Register: func(ctx context.Context, server, stateDir, code string) (string, error) {
+			host, _ := os.Hostname()
+			enrolled, err := runner.RegisterAndSave(ctx, server, stateDir, code, host, version)
+			return enrolled.RunnerID, err
+		},
+	}
+	return w.Run(ctx)
 }

@@ -30,6 +30,38 @@ so you can work through a course chapter on machines you already run.
   server cannot make your runner run its own commands. Only exit codes are reported.
 - **Results are practice, not proof.** Checks on your own infrastructure count as exercise only.
 
+## Set up without editing YAML
+
+`itdrills-runner configure` asks for everything – like `aws configure` – and writes `config.yaml` for you:
+
+```bash
+itdrills-runner configure        # laptop: ~/.config/itdrills-runner/config.yaml
+```
+
+- **Fresh VMs with Multipass?** Detects Multipass and free disk space, asks for the limits per environment.
+- **Machines you already have** (Proxmox VMs, LXC containers, your own servers): name from the course, address,
+  user, key. The runner fetches the host key itself and shows its fingerprint – compare it on the machine with
+  `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` before you confirm. It then tests the login and `sudo -n`.
+- **Registration code** from the page "Register runner" at the end (or later with `register`).
+
+Running it again extends the configuration: current values are the defaults, machines can be added or removed,
+the previous file is kept as `config.yaml.bak`. Nothing is written if a step fails or you abort.
+One runner serves Multipass and existing machines together – you need a second runner only on another computer.
+
+The same without questions, for scripts and Ansible:
+
+```bash
+itdrills-runner config multipass -cpus 4 -memory 8 -disk 60
+itdrills-runner config add-host k0s-ctrl learner@192.168.10.31 -identity ~/.ssh/itdrills_runner -fingerprint SHA256:…
+itdrills-runner config remove-host k0s-ctrl
+itdrills-runner config show      # never prints key contents
+itdrills-runner config path
+```
+
+Without `-config`, every command uses `$ITDRILLS_RUNNER_CONFIG`, else `/etc/itdrills-runner/config.yaml` if it
+exists, else `~/.config/itdrills-runner/config.yaml`. For the system service below, run it as the service user:
+`sudo -u itdrills-runner itdrills-runner configure -config /etc/itdrills-runner/config.yaml`.
+
 ## Try it (once the server side is live)
 
 ```bash
