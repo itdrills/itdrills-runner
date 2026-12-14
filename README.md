@@ -155,7 +155,7 @@ How releases are made: [RELEASING.md](RELEASING.md).
 - [x] Reproducible releases with signed provenance and SBOM (draft until a maintainer publishes)
 - [ ] Key rotation command, ssh-agent support
 - [x] Opt-in check commands (readiness): signed bundles, per-host opt-in, exit codes only
-      (active once the first ITDrills key is compiled in)
+      (ITDrills signing key 1 compiled in since 2026-12-14)
 - [x] Throw-away environments with Multipass: signed bundles, local limits, own machines only
 - [x] Start environments from the chapter in ITDrills (button)
 - [x] Proxmox backend (isolated pool, templates, clones) – tested against a fake API so far
