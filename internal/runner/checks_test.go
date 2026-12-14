@@ -109,7 +109,10 @@ func TestChecksNeedOptInPerHost(t *testing.T) {
 }
 
 func TestChecksWithoutTrustedKeyAreOff(t *testing.T) {
-	e := setup(t, func(h *config.Host) { h.Checks = true }) // compiled-in key list is empty
+	// No keys at all – not even the ones compiled into release builds.
+	e := setupWith(t, func(h *config.Host) { h.Checks = true }, func(_ *config.Config, r *Runner) {
+		r.TrustedKeys = []ed25519.PublicKey{}
+	})
 	ctrl := e.control(t)
 	hello, _ := json.Marshal(e.f.event(t, protocol.TypeHello))
 	if strings.Contains(string(hello), "check") {

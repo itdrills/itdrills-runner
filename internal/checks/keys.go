@@ -5,7 +5,9 @@ package checks
 // The matching private keys are kept offline by the ITDrills maintainer – never on the
 // ITDrills server, in a repository or in CI. Several keys may be listed to allow a rotation.
 // While this list is empty the runner does not offer the "check" capability at all.
-var trustedKeys = []string{}
+var trustedKeys = []string{
+	"UBCQFWI3UFG0HfZzEKGM75Ne89IeNfJvO9v1SHEiOv8=", // ITDrills signing key 1, created 2026-12-14
+}
 
 // devKey is empty in every release. Local development builds may set a throw-away test key with
 // -ldflags "-X github.com/itdrills/itdrills-runner/internal/checks.devKey=<base64>" to try signed

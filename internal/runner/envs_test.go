@@ -186,8 +186,9 @@ func TestCreateEnvRefusals(t *testing.T) {
 }
 
 func TestEnvNeedsTrustedKeys(t *testing.T) {
-	e := setupWith(t, nil, func(c *config.Config, _ *Runner) {
+	e := setupWith(t, nil, func(c *config.Config, r *Runner) {
 		c.Environments.Multipass = config.Multipass{Enabled: true, MaxCPUs: 4, MaxMemoryGB: 8, MaxDiskGB: 60}
+		r.TrustedKeys = []ed25519.PublicKey{} // no keys, not even the compiled-in ones
 	})
 	ctrl := e.control(t)
 	hello, _ := json.Marshal(e.f.event(t, protocol.TypeHello))
