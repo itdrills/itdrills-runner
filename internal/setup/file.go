@@ -94,6 +94,8 @@ type host struct {
 	IdentityFile string `yaml:"identity_file"`
 	HostKey      string `yaml:"host_key"`
 	Checks       bool   `yaml:"checks,omitempty"`
+	// nil keeps the default (tmux on) and stays out of the file
+	PersistentShell *bool `yaml:"persistent_shell,omitempty"`
 }
 
 const header = `# itdrills-runner configuration – written by "itdrills-runner configure".

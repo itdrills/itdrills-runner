@@ -46,7 +46,12 @@ func (r *Runner) serveStream(ctx context.Context, ctrl *websocket.Conn, host con
 		return "ssh-failed", err
 	}
 	session.Stderr = nil // a PTY merges stderr into stdout
-	if err := session.Shell(); err != nil {
+	if cmd := persistentShell(host, msg.Terminal); cmd != "" {
+		err = session.Start(cmd)
+	} else {
+		err = session.Shell()
+	}
+	if err != nil {
 		return "ssh-failed", fmt.Errorf("shell: %w", err)
 	}
 
@@ -127,6 +132,20 @@ func (r *Runner) serveStream(ctx context.Context, ctrl *websocket.Conn, host con
 	wg.Wait()
 	r.Log.Info("terminal closed", "alias", host.Alias, "stream", msg.StreamID)
 	return "", nil
+}
+
+// persistentShell returns the remote command that attaches terminal n to its own tmux session
+// ("t1", "t2", …) on a separate tmux server (socket "itdrills", no config file), so the learner's
+// own tmux setup stays untouched. Without tmux on the host: a plain login shell. "" means
+// session.Shell(), as before (older servers send no terminal number, or the host opted out).
+func persistentShell(host config.Host, n int) string {
+	if n < 1 || n > protocol.MaxStreams || !host.Persistent() {
+		return ""
+	}
+	return fmt.Sprintf("if command -v tmux >/dev/null 2>&1; then "+
+		"exec tmux -L itdrills -f /dev/null start-server \\; set-option -g history-limit 10000 \\; "+
+		"set-option -g status off \\; new-session -A -s t%d; "+
+		`else exec "${SHELL:-/bin/sh}" -l; fi`, n)
 }
 
 func dialSSH(ctx context.Context, host config.Host) (*ssh.Client, error) {

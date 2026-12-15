@@ -193,6 +193,10 @@ type OpenPTY struct {
 	Term     string `json:"term"`
 	Rows     int    `json:"rows"`
 	Cols     int    `json:"cols"`
+	// Terminal is the number of this terminal on the host (1…MaxStreams). With it, the runner
+	// attaches to a tmux session of that number, so a reload or page change keeps the shell.
+	// 0 (older servers, or a chapter about tmux itself): a plain login shell as before.
+	Terminal int `json:"terminal,omitempty"`
 }
 
 // StreamEvent reports the state of a stream on the control connection.

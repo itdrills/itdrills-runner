@@ -14,6 +14,10 @@ hosts:
     # The runner then runs only read-only check commands signed offline by ITDrills,
     # without a terminal, 15 s each, and reports exit codes only – never output.
     checks: false
+    # optional: terminals run in tmux (own socket "itdrills", your ~/.tmux.conf is not used), so a
+    # reload or a page change reattaches to the same shell. Needs tmux on the host, otherwise a
+    # plain login shell. Default true; set false for a plain shell every time.
+    # persistent_shell: true
 
 # Throw-away environments (optional, off by default): the runner may create new machines for a
 # chapter with Multipass, run the chapter's ITDrills-signed setup inside them and delete them
