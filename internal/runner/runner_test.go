@@ -607,3 +607,45 @@ func TestReadyEnvironmentIsAnnouncedAsAlias(t *testing.T) {
 		t.Fatalf("find: %+v %v", h, ok)
 	}
 }
+
+// persistentRun opens terminal n and returns the commands the SSH host received via "exec".
+func persistentRun(t *testing.T, mutate func(*config.Host), n int) []string {
+	t.Helper()
+	e := setup(t, mutate)
+	ctrl := e.control(t)
+	msg := open("lab", "stream-0007")
+	msg.Terminal = n
+	e.f.send(t, ctrl, msg)
+	select {
+	case <-e.f.streams:
+	case <-time.After(10 * time.Second):
+		t.Fatal("no stream connection")
+	}
+	e.ssh.mu.Lock()
+	defer e.ssh.mu.Unlock()
+	if e.ssh.ptyReqs != 1 {
+		t.Fatalf("pty requests %d", e.ssh.ptyReqs)
+	}
+	return append([]string(nil), e.ssh.execs...)
+}
+
+func TestTerminalNumberAttachesToItsTmuxSession(t *testing.T) {
+	execs := persistentRun(t, nil, 2)
+	if len(execs) != 1 || !strings.Contains(execs[0], "tmux -L itdrills -f /dev/null") ||
+		!strings.Contains(execs[0], "new-session -A -s t2;") || !strings.Contains(execs[0], `else exec "${SHELL:-/bin/sh}" -l`) {
+		t.Fatalf("unexpected command: %q", execs)
+	}
+}
+
+func TestPlainShellWithoutTerminalNumberOrWhenOptedOut(t *testing.T) {
+	if execs := persistentRun(t, nil, 0); len(execs) != 0 {
+		t.Fatalf("old servers must get a plain shell, got %q", execs)
+	}
+	off := false
+	if execs := persistentRun(t, func(h *config.Host) { h.PersistentShell = &off }, 1); len(execs) != 0 {
+		t.Fatalf("persistent_shell: false must give a plain shell, got %q", execs)
+	}
+	if execs := persistentRun(t, nil, protocol.MaxStreams+1); len(execs) != 0 {
+		t.Fatalf("out-of-range terminal must give a plain shell, got %q", execs)
+	}
+}

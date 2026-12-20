@@ -54,7 +54,7 @@ for another, because purpose, stream id, nonce and time are signed.
 | Direction | Type | Fields |
 |---|---|---|
 | runner → server | `hello` | `runner_version`, `capabilities` (`pty`, optional `check`, `env`), `aliases` (names only – never addresses, users or keys) |
-| server → runner | `open-pty` | `stream_id`, `alias`, `term`, `rows`, `cols` |
+| server → runner | `open-pty` | `stream_id`, `alias`, `term`, `rows`, `cols`, optional `terminal` (1–8: attach to tmux session `t<n>` if tmux is installed and the host allows it; missing or 0: plain login shell) |
 | runner → server | `stream-ready` | `stream_id` |
 | runner → server | `stream-error` | `stream_id`, `reason`: `unknown-alias`, `limit`, `ssh-failed`, `stream-failed` |
 | runner → server | `stream-closed` | `stream_id` |

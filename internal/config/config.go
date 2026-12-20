@@ -32,7 +32,13 @@ type Host struct {
 	HostKey      string `yaml:"host_key"`      // pinned, e.g. "ssh-ed25519 AAAA…" from /etc/ssh/ssh_host_ed25519_key.pub
 	// Checks allows ITDrills-signed, read-only check commands on this host (default off).
 	Checks bool `yaml:"checks"`
+	// PersistentShell runs terminals in tmux (own socket "itdrills", only if tmux is installed),
+	// so they survive reloads and page changes. Default on; false gives a plain login shell.
+	PersistentShell *bool `yaml:"persistent_shell"`
 }
+
+// Persistent reports whether terminals on this host should attach to a tmux session.
+func (h Host) Persistent() bool { return h.PersistentShell == nil || *h.PersistentShell }
 
 // Multipass allows the runner to create throw-away machines with the local multipass CLI
 // (ADR 0011). Off unless enabled; every environment must fit into the limits.

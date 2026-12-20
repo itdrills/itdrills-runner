@@ -28,6 +28,9 @@ so you can work through a course chapter on machines you already run.
   runner may run the chapter's read-only check commands there – but only commands from a bundle
   signed offline by ITDrills (the keys are compiled into the runner). A compromised ITDrills
   server cannot make your runner run its own commands. Only exit codes are reported.
+- **Terminals survive a reload.** If tmux is installed on a host, every terminal runs in its own
+  tmux session on a separate tmux server (`tmux -L itdrills`), so page changes and reloads keep
+  the shell, its output and running programs. `persistent_shell: false` on a host turns this off.
 - **Results are practice, not proof.** Checks on your own infrastructure count as exercise only.
 
 ## Set up without editing YAML
